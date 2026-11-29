@@ -1,0 +1,58 @@
+# AfreeBot
+
+Application Android qui ouvre **AFree**, appuie sur **J'aime** et fait **défiler** les vidéos Shorts
+en boucle. Aucun login : il suffit d'activer la tâche. Rien n'est envoyé hors du téléphone.
+
+## Utilisation
+
+1. Installez l'APK (artefact `afreebot-debug` de GitHub Actions).
+2. Ouvrez AfreeBot → **Activer l'accessibilité** → choisissez *AfreeBot* → activez.
+   - Android 13+ : si l'option est grisée, *Infos de l'app* → ⋮ → **Autoriser les paramètres restreints**.
+3. **Choisir l'application AFree** (détectée automatiquement si elle s'appelle « AFree »).
+4. **Autoriser l'arrière-plan (batterie)**. Sur Xiaomi/MIUI, activez aussi « Démarrage automatique ».
+5. Appuyez sur **ACTIVER LA TÂCHE** : AFree s'ouvre et la boucle démarre.
+   Un bouton rouge ■ flottant permet d'arrêter sans quitter AFree (déplaçable). L'écran reste allumé pendant la tâche.
+6. **DÉSACTIVER LA TÂCHE** (ou le bouton ■) arrête tout.
+
+La tâche ne fait rien tant qu'AFree n'est pas au premier plan : si vous quittez AFree, elle se met en pause.
+
+## Boucle
+
+`[appuis sur l'onglet Shorts au départ] → J'aime → attente aléatoire → défilement → ...`
+
+Réglages : attente min/max, probabilité de j'aime, limite par session, pause longue toutes les N vidéos,
+position du bouton ❤ (en %), identifiant du bouton (facultatif).
+
+## Calibrer le bouton ❤ (si le j'aime ne marche pas du premier coup)
+
+1. Ouvrez une vidéo Shorts dans AFree.
+2. Dans AfreeBot : **Dump de l'écran (dans 6 s)**, puis retournez sur l'écran Shorts d'AFree.
+3. Le dump est copié ; **Partager le dernier dump** l'envoie où vous voulez. On y lit l'identifiant et
+   la description du bouton ❤ : renseignez-les, ou corrigez les % X/Y.
+
+Position par défaut : X 91,4 % · Y 46,9 % (mesurée sur un écran 1080×2400).
+
+## Design et icône
+
+Thème neon (cyan / rose / violet) assorti à l'icône : un petit robot neon adorable avec un cœur sur la poitrine.
+Les sources sont dans `branding/` (`icon.svg`, `robot.svg`, aperçu `icon-512.png`). L'icône est fournie en
+adaptative (Android 8+), ronde, et monochrome (icônes thématiques Android 13+).
+
+## Sécurités de la boucle
+
+- Un bouton déjà actif (case cochée) n'est jamais re-touché : pas de « dé-aimer ».
+- Si le bouton ❤ est dans un grand conteneur cliquable (la vidéo), on tape au centre du bouton
+  au lieu de cliquer le conteneur (ce qui mettrait la vidéo en pause).
+- Si l'onglet Shorts disparaît après un appui, la boucle continue tout de suite.
+- Arrêt automatique après 5 gestes refusés ou 8 erreurs internes consécutives.
+
+## Build et signature
+
+- Push sur `main` → GitHub Actions construit `AfreeBot.apk`.
+- Signature stable (mises à jour sans désinstaller) : lancez **une fois** `bash setup-signing.sh` dans Termux.
+  Il crée la clé, enregistre les secrets `AFREEBOT_KEYSTORE_BASE64` et `AFREEBOT_KS_PASS`, et sauvegarde la clé
+  dans `Download/`. **Conservez cette sauvegarde** : sans elle, impossible de mettre l'APK à jour.
+
+## Avertissement
+
+AFree peut détecter l'automatisation et restreindre un compte. Utilisation sous votre responsabilité.

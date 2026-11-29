@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AfreeBot</string>
+    <string name="service_label">AfreeBot</string>
+    <string name="service_description">Permet à AfreeBot de lire l\u2019écran d\u2019AFree, d\u2019appuyer sur le bouton J\u2019aime et de faire défiler les vidéos, uniquement quand vous activez la tâche.</string>
+</resources>

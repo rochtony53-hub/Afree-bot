@@ -1,0 +1,54 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Signature STABLE : la cle est restauree par le workflow depuis les secrets
+// GitHub. Sans cle (build local), on retombe sur la signature debug par defaut,
+// donc le build ne casse jamais.
+def ksPass = System.getenv('AFREEBOT_KS_PASS') ?: ''
+def ksFile = file('afreebot.keystore')
+def useKs  = ksFile.exists() && !ksPass.isEmpty()
+
+android {
+    namespace 'mg.afreebot'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'mg.afreebot'
+        minSdk 24
+        targetSdk 34
+        versionCode 2
+        versionName '1.1.0'
+    }
+
+    if (useKs) {
+        signingConfigs {
+            afreebot {
+                storeFile ksFile
+                storeType 'pkcs12'
+                storePassword ksPass
+                keyAlias 'afreebot'
+                keyPassword ksPass
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            if (useKs) { signingConfig signingConfigs.afreebot }
+        }
+        release {
+            minifyEnabled false
+            if (useKs) { signingConfig signingConfigs.afreebot }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+    }
+}
