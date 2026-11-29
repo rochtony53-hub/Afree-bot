@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
     private LinearLayout logCard;
     private Button btnToggle;
     private CheckBox cbCoord;
+    private CheckBox cbFast;
     private ImageView logo;
     private ObjectAnimator floatAnim;
     private int toggleState = -1;     // -1 = pas encore stylise, 0 = inactif, 1 = en cours
@@ -268,6 +269,15 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams cbp = new LinearLayout.LayoutParams(MATCH, WRAP);
         cbp.topMargin = dp(12);
         settings.addView(cbCoord, cbp);
+        cbFast = new CheckBox(this);
+        cbFast.setText("Mode rapide (défilement et attente réduits)");
+        cbFast.setTextColor(c(R.color.text));
+        cbFast.setTextSize(13);
+        cbFast.setButtonTintList(new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{c(R.color.pink), c(R.color.muted)}));
+        cbFast.setChecked(prefs.fastMode());
+        settings.addView(cbFast, new LinearLayout.LayoutParams(MATCH, WRAP));
         settings.addView(primaryButton("Enregistrer les réglages", R.color.cyan, R.color.blue, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (saveSettings()) toast("Réglages enregistrés");
@@ -485,7 +495,9 @@ public class MainActivity extends Activity {
 
     private static String fmt(double v) {
         if (Math.abs(v - Math.rint(v)) < 0.0001) return String.valueOf((long) Math.rint(v));
-        return String.format(Locale.US, "%.1f", v);
+        String t = String.format(Locale.US, "%.2f", v);
+        while (t.endsWith("0")) t = t.substring(0, t.length() - 1);
+        return t;
     }
 
     private void toast(String s) {
@@ -813,8 +825,8 @@ public class MainActivity extends Activity {
         double x = num("like_x");
         double y = num("like_y");
 
-        if (bad("Attente minimale", minS, 1, 300)) return false;
-        if (bad("Attente maximale", maxS, 1, 600)) return false;
+        if (bad("Attente minimale", minS, 0.2, 300)) return false;
+        if (bad("Attente maximale", maxS, 0.2, 600)) return false;
         if (maxS < minS) {
             toast("L'attente maximale doit être supérieure ou égale à la minimale");
             return false;
@@ -839,6 +851,7 @@ public class MainActivity extends Activity {
                 (int) Math.round(entry),
                 (int) Math.round(x * 10), (int) Math.round(y * 10),
                 cbCoord.isChecked(), fields.get("like_id").getText().toString());
+        prefs.setFastMode(cbFast.isChecked());
         return true;
     }
 
@@ -856,6 +869,7 @@ public class MainActivity extends Activity {
         fields.get("like_y").setText(fmt(Prefs.DEF_LIKE_Y_PERMILLE / 10.0));
         fields.get("like_id").setText("");
         cbCoord.setChecked(Prefs.DEF_COORD_FALLBACK);
+        cbFast.setChecked(false);
         toast("Valeurs par défaut rétablies");
     }
 }

@@ -370,7 +370,7 @@ public class AfreeBotService extends AccessibilityService {
         sessionSwipes++;
         prefs.addSwipes(1);
         phase = PH_LIKE;
-        long settle = 1200 + rnd.nextInt(600);
+        long settle = prefs.fastMode() ? 400 + rnd.nextInt(250) : 1200 + rnd.nextInt(600);
         int pe = prefs.pauseEvery();
         if (pe > 0 && sessionSwipes % pe == 0) {
             int lo = prefs.pauseMinS();
@@ -546,7 +546,7 @@ public class AfreeBotService extends AccessibilityService {
         Path p = new Path();
         p.moveTo(x0, y0);
         p.lineTo(x1, y1);
-        return gesture(p, 220 + rnd.nextInt(180));
+        return gesture(p, prefs.fastMode() ? 110 + rnd.nextInt(70) : 220 + rnd.nextInt(180));
     }
 
     private boolean gesture(Path p, long durationMs) {

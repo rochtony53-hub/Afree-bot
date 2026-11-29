@@ -38,8 +38,8 @@ final class Prefs {
     }
 
     // ---- Delais (ms) ----
-    int minDelayMs() { return clamp(sp.getInt("min_delay", DEF_MIN_DELAY_MS), 1000, 300000); }
-    int maxDelayMs() { return Math.max(minDelayMs(), clamp(sp.getInt("max_delay", DEF_MAX_DELAY_MS), 1000, 600000)); }
+    int minDelayMs() { return clamp(sp.getInt("min_delay", DEF_MIN_DELAY_MS), 200, 300000); }
+    int maxDelayMs() { return Math.max(minDelayMs(), clamp(sp.getInt("max_delay", DEF_MAX_DELAY_MS), 200, 600000)); }
 
     // ---- Comportement ----
     int likePercent() { return clamp(sp.getInt("like_percent", DEF_LIKE_PERCENT), 0, 100); }
@@ -47,6 +47,8 @@ final class Prefs {
     int pauseEvery() { return clamp(sp.getInt("pause_every", DEF_PAUSE_EVERY), 0, 10000); }
     int pauseMinS() { return clamp(sp.getInt("pause_min_s", DEF_PAUSE_MIN_S), 1, 3600); }
     int pauseMaxS() { return Math.max(pauseMinS(), clamp(sp.getInt("pause_max_s", DEF_PAUSE_MAX_S), 1, 7200)); }
+    boolean fastMode() { return sp.getBoolean("fast_mode", false); }
+    void setFastMode(boolean v) { sp.edit().putBoolean("fast_mode", v).apply(); }
     int entryTaps() { return clamp(sp.getInt("entry_taps", DEF_ENTRY_TAPS), 0, 3); }
 
     // ---- Bouton j'aime ----
@@ -79,6 +81,7 @@ final class Prefs {
         saveAll(DEF_MIN_DELAY_MS, DEF_MAX_DELAY_MS, DEF_LIKE_PERCENT, DEF_MAX_LIKES,
                 DEF_PAUSE_EVERY, DEF_PAUSE_MIN_S, DEF_PAUSE_MAX_S, DEF_ENTRY_TAPS,
                 DEF_LIKE_X_PERMILLE, DEF_LIKE_Y_PERMILLE, DEF_COORD_FALLBACK, "");
+        setFastMode(false);
     }
 
     // ---- Compteurs cumules ----
