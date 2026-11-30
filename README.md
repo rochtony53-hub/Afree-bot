@@ -44,6 +44,12 @@ adaptative (Android 8+), ronde, et monochrome (icônes thématiques Android 13+)
 - Si le bouton ❤ est dans un grand conteneur cliquable (la vidéo), on tape au centre du bouton
   au lieu de cliquer le conteneur (ce qui mettrait la vidéo en pause).
 - Si l'onglet Shorts disparaît après un appui, la boucle continue tout de suite.
+- Anti-doublons : chaque vidéo aimée est mémorisée (pseudo + légende, 400 dernières). Si elle revient dans le fil,
+  le bot ne la touche pas (un 2e appui retirerait le j'aime). Case « anti-doublons » et bouton « Oublier » dans Réglages.
+- Si AFree affiche « Unable to like the video », le message est fermé (OK) et le compteur est corrigé.
+- Si un profil d'utilisateur s'ouvre par erreur, le bot revient en arrière (retour système, puis flèche de retour).
+- Le texte « love/like/heart » d'une légende n'est jamais pris pour le bouton ❤ (seule la colonne de droite compte).
+- Le défilement démarre à droite de la légende pour ne jamais toucher le pseudo/avatar.
 - Arrêt automatique après 5 gestes refusés ou 8 erreurs internes consécutives.
 
 ## Build et signature

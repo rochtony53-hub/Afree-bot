@@ -31,6 +31,9 @@ import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.Iterator;
 import java.util.Locale;
@@ -72,6 +75,9 @@ public class AfreeBotService extends AccessibilityService {
     private int entryLeft;
     private int entryWait;
     private int entryClicked;
+    private int profileTries;
+    private long lastLikeSig;
+    private boolean likePending;
     private int errors;
     private int gestureFails;
     private int nullRoots;
@@ -197,6 +203,9 @@ public class AfreeBotService extends AccessibilityService {
         entryLeft = prefs.entryTaps();
         entryWait = 0;
         entryClicked = 0;
+        profileTries = 0;
+        lastLikeSig = 0L;
+        likePending = false;
         errors = 0;
         gestureFails = 0;
         nullRoots = 0;
@@ -290,10 +299,17 @@ public class AfreeBotService extends AccessibilityService {
     }
 
     private long inApp(AccessibilityNodeInfo root) {
-        switch (phase) {
-            case PH_ENTRY: return stepEntry(root);
-            case PH_LIKE:  return stepLike(root);
-            default:       return stepSwipe();
+        Screen scr = scan(root);
+        try {
+            long r = handleInterrupts(scr);
+            if (r > 0) return r;
+            switch (phase) {
+                case PH_ENTRY: return stepEntry(root);
+                case PH_LIKE:  return stepLike(root, scr);
+                default:       return stepSwipe();
+            }
+        } finally {
+            releaseScreen(scr);
         }
     }
 
@@ -329,45 +345,60 @@ public class AfreeBotService extends AccessibilityService {
         return 1800;
     }
 
-    private long stepLike(AccessibilityNodeInfo root) {
+    private long stepLike(AccessibilityNodeInfo root, Screen scr) {
         int max = prefs.maxLikes();
         if (max > 0 && sessionLikes >= max) {
             stopInternal("limite de " + max + " j'aime atteinte");
             return 1000;
         }
+        boolean skipped = false;
         if (rnd.nextInt(100) < prefs.likePercent()) {
-            int[] sc = screen();
-            Found f = find(root, likeMatcher(sc[0], sc[1], prefs.likeIdPart()));
-            boolean liked = false;
-            String how = "";
-            if (f != null && f.checked) {
-                log("Déjà aimé : on ne touche pas " + f.info);
-            } else if (f != null) {
-                liked = click(f);
-                how = "bouton " + f.info;
-            } else if (prefs.coordFallback()) {
-                float x = sc[0] * prefs.likeXPermille() / 1000f;
-                float y = sc[1] * prefs.likeYPermille() / 1000f;
-                liked = tap(x, y);
-                how = "coordonnées " + Math.round(x) + "," + Math.round(y);
+            long sig = prefs.dedupe() ? signatureOf(scr) : 0L;
+            if (sig != 0L && prefs.hasSeen(sig)) {
+                // Video deja aimee (ou deja vue) : un 2e tap retirerait le j'aime
+                skipped = true;
+                log("Vidéo déjà traitée : pas de j'aime (doublon)");
             } else {
-                setStatus("Bouton j'aime introuvable");
-            }
-            release(f);
-            if (liked) {
-                sessionLikes++;
-                prefs.addLikes(1);
-                setStatus("En cours : j'aime et défilement");
-                log("J'aime #" + sessionLikes + " via " + how);
+                int[] sc = screen();
+                Found f = find(root, likeMatcher(sc[0], sc[1], prefs.likeIdPart()));
+                boolean liked = false;
+                String how = "";
+                if (f != null && f.checked) {
+                    skipped = true;
+                    if (sig != 0L) prefs.markSeen(sig);
+                    log("Déjà aimé : on ne touche pas " + f.info);
+                } else if (f != null) {
+                    liked = click(f);
+                    how = "bouton " + f.info;
+                } else if (prefs.coordFallback()) {
+                    float x = sc[0] * prefs.likeXPermille() / 1000f;
+                    float y = sc[1] * prefs.likeYPermille() / 1000f;
+                    liked = tap(x, y);
+                    how = "coordonnées " + Math.round(x) + "," + Math.round(y);
+                } else {
+                    setStatus("Bouton j'aime introuvable");
+                }
+                release(f);
+                if (liked) {
+                    sessionLikes++;
+                    prefs.addLikes(1);
+                    if (sig != 0L) prefs.markSeen(sig);
+                    lastLikeSig = sig;
+                    likePending = true;
+                    setStatus("En cours : j'aime et défilement");
+                    log("J'aime #" + sessionLikes + " via " + how);
+                }
             }
         }
         phase = PH_SWIPE;
-        return randomDelayMs();
+        long d = randomDelayMs();
+        return skipped ? Math.min(d, 1200L) : d;
     }
 
     private long stepSwipe() {
         if (!swipeUp()) return 800;
         sessionSwipes++;
+        likePending = false;
         prefs.addSwipes(1);
         phase = PH_LIKE;
         long settle = prefs.fastMode() ? 400 + rnd.nextInt(250) : 1200 + rnd.nextInt(600);
@@ -418,6 +449,9 @@ public class AfreeBotService extends AccessibilityService {
                 if (!idHit && !TextRules.looksLikeLikeButton(d, t)) return NO_MATCH;
                 int cx = b.centerX();
                 int cy = b.centerY();
+                // Le bouton j'aime est dans la colonne de droite : un texte "love"/"like"
+                // ailleurs (legende, pseudo...) n'est jamais le bouton.
+                if (!idHit && cx <= screenW * 0.55) return NO_MATCH;
                 int s = cx / 4;
                 if (cx > screenW * 0.55) s += 1000;
                 if (cy > screenH * 0.20 && cy < screenH * 0.85) s += 200;
@@ -515,6 +549,167 @@ public class AfreeBotService extends AccessibilityService {
     }
 
     // =====================================================================
+    //  Analyse de l'ecran : messages d'erreur, profil utilisateur, doublons
+    // =====================================================================
+
+    private static final class Item {
+        final String t;
+        final Rect b;
+        Item(String t, Rect b) { this.t = t; this.b = b; }
+    }
+
+    private static final class Screen {
+        final ArrayList<String> texts = new ArrayList<>();
+        final ArrayList<Item> items = new ArrayList<>();
+        AccessibilityNodeInfo okNode;
+        Rect okBounds;
+        AccessibilityNodeInfo backNode;
+        Rect backBounds;
+        int w, h;
+    }
+
+    private Screen scan(AccessibilityNodeInfo root) {
+        Screen s = new Screen();
+        int[] sc = screen();
+        s.w = sc[0];
+        s.h = sc[1];
+        scanNode(root, null, 0, s, new int[]{0});
+        return s;
+    }
+
+    @SuppressWarnings("deprecation")
+    private void scanNode(AccessibilityNodeInfo n, AccessibilityNodeInfo clickAncestor,
+                          int depth, Screen s, int[] counter) {
+        if (n == null || depth > MAX_DEPTH || counter[0] >= MAX_NODES) return;
+        counter[0]++;
+        AccessibilityNodeInfo clickTarget = n.isClickable() ? n : clickAncestor;
+        if (n.isVisibleToUser()) {
+            Rect b = new Rect();
+            n.getBoundsInScreen(b);
+            if (b.width() > 0 && b.height() > 0) {
+                String t = TextRules.norm(n.getText());
+                String d = TextRules.norm(n.getContentDescription());
+                if (!t.isEmpty()) {
+                    s.texts.add(t);
+                    s.items.add(new Item(t, b));
+                }
+                if (!d.isEmpty()) s.texts.add(d);
+                if (s.okBounds == null && ("ok".equals(t) || "ok".equals(d))) {
+                    s.okBounds = b;
+                    if (clickTarget != null) s.okNode = AccessibilityNodeInfo.obtain(clickTarget);
+                }
+                if (s.backBounds == null && TextRules.isBackDesc(d)
+                        && b.top < s.h * 0.15 && b.left < s.w * 0.3) {
+                    s.backBounds = b;
+                    if (clickTarget != null) s.backNode = AccessibilityNodeInfo.obtain(clickTarget);
+                }
+            }
+        }
+        int cc = n.getChildCount();
+        for (int i = 0; i < cc; i++) {
+            AccessibilityNodeInfo c = n.getChild(i);
+            if (c == null) continue;
+            try {
+                scanNode(c, clickTarget, depth + 1, s, counter);
+            } finally {
+                safeRecycle(c);
+            }
+        }
+    }
+
+    private void releaseScreen(Screen s) {
+        if (s == null) return;
+        safeRecycle(s.okNode);
+        safeRecycle(s.backNode);
+        s.okNode = null;
+        s.backNode = null;
+    }
+
+    /** Empreinte de la video affichee (pseudo + legende), ou 0 si illisible. */
+    private long signatureOf(Screen s) {
+        ArrayList<Item> sel = new ArrayList<>();
+        for (Item it : s.items) {
+            int cx = it.b.centerX();
+            int cy = it.b.centerY();
+            if (cy > s.h * 0.55 && cy < s.h * 0.835 && cx < s.w * 0.72) sel.add(it);
+        }
+        Collections.sort(sel, new Comparator<Item>() {
+            @Override public int compare(Item x, Item y) {
+                if (x.b.top != y.b.top) return x.b.top < y.b.top ? -1 : 1;
+                if (x.b.left != y.b.left) return x.b.left < y.b.left ? -1 : 1;
+                return 0;
+            }
+        });
+        ArrayList<String> parts = new ArrayList<>();
+        for (Item it : sel) parts.add(it.t);
+        return TextRules.videoSignature(parts);
+    }
+
+    /**
+     * Situations hors du fil des Shorts : message d'erreur a fermer, profil
+     * d'utilisateur a quitter. Retourne un delai > 0 si une action a ete faite.
+     */
+    private long handleInterrupts(Screen sc) {
+        // 1) "Unable to like the video" : on ferme le message (bouton OK)
+        if (TextRules.isLikeErrorDialog(sc.texts)) {
+            boolean ok = false;
+            if (sc.okNode != null) {
+                try {
+                    ok = sc.okNode.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                } catch (Throwable ignored) { }
+            }
+            if (!ok && sc.okBounds != null) ok = tap(sc.okBounds.centerX(), sc.okBounds.centerY());
+            if (!ok) ok = performGlobalAction(GLOBAL_ACTION_BACK);
+            if (likePending) {
+                likePending = false;
+                if (sessionLikes > 0) sessionLikes--;
+                prefs.addLikes(-1);
+                if (lastLikeSig != 0L) prefs.forgetSeen(lastLikeSig);
+                log("J'aime refusé par AFree : compteur corrigé");
+            }
+            log("Message d'erreur fermé (" + (ok ? "ok" : "échec") + ")");
+            return 900;
+        }
+        // 2) Profil d'utilisateur ouvert par erreur : retour
+        if (TextRules.isProfileScreen(sc.texts)) {
+            profileTries++;
+            if (profileTries > 8) {
+                stopInternal("bloqué sur un profil (retour impossible)");
+                return 1000;
+            }
+            boolean ok;
+            String how;
+            if (profileTries % 2 == 1) {
+                ok = performGlobalAction(GLOBAL_ACTION_BACK);
+                how = "retour système";
+            } else {
+                ok = clickBackArrow(sc);
+                how = "flèche de retour";
+            }
+            setStatus("Retour depuis un profil…");
+            log("Profil utilisateur détecté : " + how + " (" + (ok ? "ok" : "échec") + ")");
+            return 1200;
+        }
+        profileTries = 0;
+        return 0;
+    }
+
+    private boolean clickBackArrow(Screen sc) {
+        boolean ok = false;
+        if (sc.backNode != null) {
+            try {
+                ok = sc.backNode.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            } catch (Throwable ignored) { }
+        }
+        if (!ok) {
+            float x = sc.backBounds != null ? sc.backBounds.centerX() : sc.w * 0.07f;
+            float y = sc.backBounds != null ? sc.backBounds.centerY() : sc.h * 0.075f;
+            ok = tap(x, y);
+        }
+        return ok;
+    }
+
+    // =====================================================================
     //  Actions : clic, tap, balayage
     // =====================================================================
 
@@ -539,7 +734,7 @@ public class AfreeBotService extends AccessibilityService {
         int[] sc = screen();
         float w = sc[0];
         float h = sc[1];
-        float x0 = w * (0.45f + rnd.nextFloat() * 0.10f);
+        float x0 = w * (0.72f + rnd.nextFloat() * 0.10f);
         float x1 = x0 + w * (rnd.nextFloat() * 0.06f - 0.03f);
         float y0 = h * (0.74f + rnd.nextFloat() * 0.06f);
         float y1 = h * (0.26f + rnd.nextFloat() * 0.06f);

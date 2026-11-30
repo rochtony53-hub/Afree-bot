@@ -72,6 +72,7 @@ public class MainActivity extends Activity {
     private Button btnToggle;
     private CheckBox cbCoord;
     private CheckBox cbFast;
+    private CheckBox cbDedupe;
     private ImageView logo;
     private ObjectAnimator floatAnim;
     private int toggleState = -1;     // -1 = pas encore stylise, 0 = inactif, 1 = en cours
@@ -278,9 +279,25 @@ public class MainActivity extends Activity {
                 new int[]{c(R.color.pink), c(R.color.muted)}));
         cbFast.setChecked(prefs.fastMode());
         settings.addView(cbFast, new LinearLayout.LayoutParams(MATCH, WRAP));
+        cbDedupe = new CheckBox(this);
+        cbDedupe.setText("Ne pas re-aimer une vidéo déjà vue (anti-doublons)");
+        cbDedupe.setTextColor(c(R.color.text));
+        cbDedupe.setTextSize(13);
+        cbDedupe.setButtonTintList(new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{c(R.color.green), c(R.color.muted)}));
+        cbDedupe.setChecked(prefs.dedupe());
+        settings.addView(cbDedupe, new LinearLayout.LayoutParams(MATCH, WRAP));
         settings.addView(primaryButton("Enregistrer les réglages", R.color.cyan, R.color.blue, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (saveSettings()) toast("Réglages enregistrés");
+            }
+        }));
+        settings.addView(ghostButton("Oublier les vidéos mémorisées", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                int n = prefs.seenCount();
+                prefs.clearSeen();
+                toast(n + " vidéo(s) oubliée(s)");
             }
         }));
         settings.addView(ghostButton("Valeurs par défaut", new View.OnClickListener() {
@@ -852,6 +869,7 @@ public class MainActivity extends Activity {
                 (int) Math.round(x * 10), (int) Math.round(y * 10),
                 cbCoord.isChecked(), fields.get("like_id").getText().toString());
         prefs.setFastMode(cbFast.isChecked());
+        prefs.setDedupe(cbDedupe.isChecked());
         return true;
     }
 
@@ -870,6 +888,7 @@ public class MainActivity extends Activity {
         fields.get("like_id").setText("");
         cbCoord.setChecked(Prefs.DEF_COORD_FALLBACK);
         cbFast.setChecked(false);
+        cbDedupe.setChecked(true);
         toast("Valeurs par défaut rétablies");
     }
 }

@@ -60,6 +60,58 @@ final class TextRules {
         return "shorts".equals(s) || "short".equals(s);
     }
 
+    /** Message d'erreur d'AFree (ex. "Unable to like the video / Please try again later."). */
+    static boolean isLikeErrorDialog(java.util.List<String> texts) {
+        for (String t : texts) {
+            if (t.contains("unable to like") || t.contains("try again later")
+                    || t.contains("impossible d'aimer") || t.contains("r\u00e9essayer plus tard")
+                    || t.contains("reessayer plus tard") || t.contains("r\u00e9essayez plus tard")
+                    || t.contains("reessayez plus tard")) return true;
+        }
+        return false;
+    }
+
+    /** Vrai si l'ecran est un profil d'utilisateur (et non le fil des Shorts). */
+    static boolean isProfileScreen(java.util.List<String> texts) {
+        boolean abonnes = false, abonnements = false, followers = false, following = false;
+        for (String t : texts) {
+            if (t.contains("bloquer l'utilisateur") || t.contains("block user")) return true;
+            if (t.equals("abonn\u00e9s") || t.equals("abonnes")) abonnes = true;
+            else if (t.equals("abonnements")) abonnements = true;
+            else if (t.equals("followers")) followers = true;
+            else if (t.equals("following")) following = true;
+        }
+        return (abonnes && abonnements) || (followers && following);
+    }
+
+    /** Description d'une fleche de retour. */
+    static boolean isBackDesc(String d) {
+        if (d == null || d.isEmpty() || d.length() > 30) return false;
+        return d.contains("retour") || d.contains("back") || d.contains("navigate up")
+                || d.contains("pr\u00e9c\u00e9dent") || d.contains("precedent")
+                || d.contains("arri\u00e8re") || d.contains("arriere");
+    }
+
+    /**
+     * Empreinte d'une video : texte (pseudo + legende) de la zone basse-gauche.
+     * Retourne 0 si aucun pseudo "@..." n'est present (empreinte inutilisable).
+     */
+    static long videoSignature(java.util.List<String> parts) {
+        boolean hasHandle = false;
+        long h = 0xcbf29ce484222325L;
+        for (String p : parts) {
+            if (p.startsWith("@") && p.length() >= 3) hasHandle = true;
+            for (int i = 0; i < p.length(); i++) {
+                h ^= p.charAt(i);
+                h *= 0x100000001b3L;
+            }
+            h ^= '|';
+            h *= 0x100000001b3L;
+        }
+        if (!hasHandle) return 0L;
+        return h == 0L ? 1L : h;
+    }
+
     /** Remplace les retours a la ligne et coupe : pour le dump et le journal. */
     static String clip(CharSequence cs, int max) {
         if (cs == null) return "";

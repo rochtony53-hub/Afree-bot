@@ -47,6 +47,48 @@ final class Prefs {
     int pauseEvery() { return clamp(sp.getInt("pause_every", DEF_PAUSE_EVERY), 0, 10000); }
     int pauseMinS() { return clamp(sp.getInt("pause_min_s", DEF_PAUSE_MIN_S), 1, 3600); }
     int pauseMaxS() { return Math.max(pauseMinS(), clamp(sp.getInt("pause_max_s", DEF_PAUSE_MAX_S), 1, 7200)); }
+    // ---- Videos deja traitees (anti-doublons, memoire persistante) ----
+    boolean dedupe() { return sp.getBoolean("dedupe", true); }
+    void setDedupe(boolean v) { sp.edit().putBoolean("dedupe", v).apply(); }
+
+    private java.util.ArrayList<String> seenList() {
+        java.util.ArrayList<String> l = new java.util.ArrayList<>();
+        String s = sp.getString("seen", "");
+        if (s != null && !s.isEmpty()) {
+            for (String p : s.split(",")) if (!p.isEmpty()) l.add(p);
+        }
+        return l;
+    }
+
+    private void saveSeen(java.util.ArrayList<String> l) {
+        while (l.size() > 400) l.remove(0);
+        StringBuilder b = new StringBuilder();
+        for (String p : l) {
+            if (b.length() > 0) b.append(',');
+            b.append(p);
+        }
+        sp.edit().putString("seen", b.toString()).apply();
+    }
+
+    boolean hasSeen(long sig) { return seenList().contains(Long.toHexString(sig)); }
+
+    void markSeen(long sig) {
+        java.util.ArrayList<String> l = seenList();
+        String h = Long.toHexString(sig);
+        l.remove(h);
+        l.add(h);
+        saveSeen(l);
+    }
+
+    void forgetSeen(long sig) {
+        java.util.ArrayList<String> l = seenList();
+        l.remove(Long.toHexString(sig));
+        saveSeen(l);
+    }
+
+    int seenCount() { return seenList().size(); }
+    void clearSeen() { sp.edit().putString("seen", "").apply(); }
+
     boolean fastMode() { return sp.getBoolean("fast_mode", false); }
     void setFastMode(boolean v) { sp.edit().putBoolean("fast_mode", v).apply(); }
     int entryTaps() { return clamp(sp.getInt("entry_taps", DEF_ENTRY_TAPS), 0, 3); }
@@ -82,11 +124,12 @@ final class Prefs {
                 DEF_PAUSE_EVERY, DEF_PAUSE_MIN_S, DEF_PAUSE_MAX_S, DEF_ENTRY_TAPS,
                 DEF_LIKE_X_PERMILLE, DEF_LIKE_Y_PERMILLE, DEF_COORD_FALLBACK, "");
         setFastMode(false);
+        setDedupe(true);
     }
 
     // ---- Compteurs cumules ----
     long totalLikes() { return sp.getLong("total_likes", 0L); }
     long totalSwipes() { return sp.getLong("total_swipes", 0L); }
-    void addLikes(int n) { sp.edit().putLong("total_likes", totalLikes() + n).apply(); }
+    void addLikes(int n) { sp.edit().putLong("total_likes", Math.max(0L, totalLikes() + n)).apply(); }
     void addSwipes(int n) { sp.edit().putLong("total_swipes", totalSwipes() + n).apply(); }
 }
