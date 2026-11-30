@@ -27,7 +27,7 @@ jobs:
           java-version: "17"
 
       - name: Setup Gradle 8.7
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.7"
 
@@ -57,7 +57,7 @@ jobs:
           cp "$APK" AfreeBot.apk
 
       - name: Upload APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: afreebot-debug
           path: AfreeBot.apk
