@@ -53,6 +53,7 @@ public class AfreeBotService extends AccessibilityService {
     private static final int PH_ENTRY = 0;
     private static final int PH_LIKE = 1;
     private static final int PH_SWIPE = 2;
+    private static final int PH_PROBE = 3;
     private static final int NO_MATCH = Integer.MIN_VALUE;
     private static final int MAX_NODES = 3000;
     private static final int MAX_DEPTH = 70;
@@ -78,6 +79,14 @@ public class AfreeBotService extends AccessibilityService {
     private int profileTries;
     private long lastLikeSig;
     private boolean likePending;
+    private int probeState;          // 0 = rien, 1 = capture en cours, 2 = reponse recue
+    private int probeToken;
+    private float probeRatio;
+    private long probeStartedAt;
+    private long probeSig;
+    private long lastShotAt;
+    private int shotFails;
+    private boolean shotDisabled;
     private int errors;
     private int gestureFails;
     private int nullRoots;
@@ -206,6 +215,11 @@ public class AfreeBotService extends AccessibilityService {
         profileTries = 0;
         lastLikeSig = 0L;
         likePending = false;
+        probeState = 0;
+        probeToken++;
+        lastShotAt = 0L;
+        shotFails = 0;
+        shotDisabled = false;
         errors = 0;
         gestureFails = 0;
         nullRoots = 0;
@@ -306,6 +320,7 @@ public class AfreeBotService extends AccessibilityService {
             switch (phase) {
                 case PH_ENTRY: return stepEntry(root);
                 case PH_LIKE:  return stepLike(root, scr);
+                case PH_PROBE: return stepProbe(root);
                 default:       return stepSwipe();
             }
         } finally {
@@ -345,54 +360,153 @@ public class AfreeBotService extends AccessibilityService {
         return 1800;
     }
 
+    private static final float LIKED_RATIO = 0.35f;   // >= 35 % d'orange dans le coeur = deja aime
+
+    private boolean canProbe() {
+        return Build.VERSION.SDK_INT >= 30 && !shotDisabled;
+    }
+
     private long stepLike(AccessibilityNodeInfo root, Screen scr) {
         int max = prefs.maxLikes();
         if (max > 0 && sessionLikes >= max) {
             stopInternal("limite de " + max + " j'aime atteinte");
             return 1000;
         }
+        boolean probing = canProbe();
+        if (probing) {
+            // Android limite les captures d'ecran (~1 toutes les 333 ms)
+            long wait = 450 - (SystemClock.uptimeMillis() - lastShotAt);
+            if (wait > 0) return wait + 20;
+        }
         boolean skipped = false;
         if (rnd.nextInt(100) < prefs.likePercent()) {
             long sig = prefs.dedupe() ? signatureOf(scr) : 0L;
-            if (sig != 0L && prefs.hasSeen(sig)) {
-                // Video deja aimee (ou deja vue) : un 2e tap retirerait le j'aime
-                skipped = true;
-                log("Vidéo déjà traitée : pas de j'aime (doublon)");
-            } else {
-                int[] sc = screen();
-                Found f = find(root, likeMatcher(sc[0], sc[1], prefs.likeIdPart()));
-                boolean liked = false;
-                String how = "";
-                if (f != null && f.checked) {
-                    skipped = true;
-                    if (sig != 0L) prefs.markSeen(sig);
-                    log("Déjà aimé : on ne touche pas " + f.info);
-                } else if (f != null) {
-                    liked = click(f);
-                    how = "bouton " + f.info;
-                } else if (prefs.coordFallback()) {
-                    float x = sc[0] * prefs.likeXPermille() / 1000f;
-                    float y = sc[1] * prefs.likeYPermille() / 1000f;
-                    liked = tap(x, y);
-                    how = "coordonnées " + Math.round(x) + "," + Math.round(y);
-                } else {
-                    setStatus("Bouton j'aime introuvable");
-                }
-                release(f);
-                if (liked) {
-                    sessionLikes++;
-                    prefs.addLikes(1);
-                    if (sig != 0L) prefs.markSeen(sig);
-                    lastLikeSig = sig;
-                    likePending = true;
-                    setStatus("En cours : j'aime et défilement");
-                    log("J'aime #" + sessionLikes + " via " + how);
-                }
+            if (probing && startProbe(root, sig)) {
+                phase = PH_PROBE;
+                return 120;
             }
+            skipped = doLike(root, sig, -1f);
         }
         phase = PH_SWIPE;
         long d = randomDelayMs();
         return skipped ? Math.min(d, 1200L) : d;
+    }
+
+    /** Lance la lecture de la couleur du coeur (asynchrone). false = indisponible. */
+    private boolean startProbe(AccessibilityNodeInfo root, long sig) {
+        int[] sc = screen();
+        Found f = find(root, likeMatcher(sc[0], sc[1], prefs.likeIdPart()));
+        int cx;
+        int cy;
+        if (f != null) {
+            cx = f.bounds.centerX();
+            cy = f.bounds.centerY();
+        } else {
+            cx = Math.round(sc[0] * prefs.likeXPermille() / 1000f);
+            cy = Math.round(sc[1] * prefs.likeYPermille() / 1000f);
+        }
+        release(f);
+        int rad = Math.round(sc[0] * 0.045f);
+        final int token = ++probeToken;
+        probeState = 1;
+        probeStartedAt = SystemClock.uptimeMillis();
+        lastShotAt = probeStartedAt;
+        probeSig = sig;
+        try {
+            ScreenProbe.orangeRatioAt(this, cx, cy, rad, new ScreenProbe.Callback() {
+                @Override public void done(float ratio) {
+                    if (token != probeToken) return;
+                    probeRatio = ratio;
+                    probeState = 2;
+                }
+            });
+            return true;
+        } catch (Throwable t) {
+            probeState = 0;
+            shotDisabled = true;
+            log("Capture d'écran indisponible (" + t.getClass().getSimpleName()
+                    + ") : détection par texte et anti-doublons. Réactivez l'accessibilité après une mise à jour.");
+            return false;
+        }
+    }
+
+    private long stepProbe(AccessibilityNodeInfo root) {
+        long now = SystemClock.uptimeMillis();
+        if (probeState == 1) {
+            if (now - probeStartedAt < 2000) return 100;
+            probeToken++;                  // une reponse tardive sera ignoree
+            probeState = 0;
+            registerShotFailure("sans réponse");
+        }
+        float ratio = -1f;
+        if (probeState == 2) {
+            ratio = probeRatio;
+            if (ratio < 0f) registerShotFailure("illisible");
+            else shotFails = 0;
+        }
+        probeState = 0;
+        boolean skipped = doLike(root, probeSig, ratio);
+        phase = PH_SWIPE;
+        long d = randomDelayMs();
+        return skipped ? Math.min(d, 1200L) : d;
+    }
+
+    private void registerShotFailure(String why) {
+        shotFails++;
+        log("Capture d'écran " + why + " (" + shotFails + "/3)");
+        if (shotFails >= 3) {
+            shotDisabled = true;
+            log("Capture d'écran désactivée : détection par texte et anti-doublons");
+        }
+    }
+
+    /**
+     * Donne (ou non) le j'aime. ratio = part d'orange du coeur : >= 35 % = deja aime,
+     * 0..35 % = pas aime, -1 = inconnu (on se fie au texte et a la memoire des videos).
+     * Retourne true si rien n'a ete touche (deja aime / doublon).
+     */
+    private boolean doLike(AccessibilityNodeInfo root, long sig, float ratio) {
+        if (ratio >= LIKED_RATIO) {
+            if (sig != 0L) prefs.markSeen(sig);
+            log("Cœur déjà orange : on ne touche pas");
+            return true;
+        }
+        if (ratio < 0f && sig != 0L && prefs.hasSeen(sig)) {
+            // Un 2e appui retirerait le j'aime
+            log("Vidéo déjà traitée : pas de j'aime (doublon)");
+            return true;
+        }
+        int[] sc = screen();
+        Found f = find(root, likeMatcher(sc[0], sc[1], prefs.likeIdPart()));
+        boolean liked = false;
+        boolean skipped = false;
+        String how = "";
+        if (f != null && f.checked) {
+            skipped = true;
+            if (sig != 0L) prefs.markSeen(sig);
+            log("Déjà aimé : on ne touche pas " + f.info);
+        } else if (f != null) {
+            liked = click(f);
+            how = "bouton " + f.info;
+        } else if (prefs.coordFallback()) {
+            float x = sc[0] * prefs.likeXPermille() / 1000f;
+            float y = sc[1] * prefs.likeYPermille() / 1000f;
+            liked = tap(x, y);
+            how = "coordonnées " + Math.round(x) + "," + Math.round(y);
+        } else {
+            setStatus("Bouton j'aime introuvable");
+        }
+        release(f);
+        if (liked) {
+            sessionLikes++;
+            prefs.addLikes(1);
+            if (sig != 0L) prefs.markSeen(sig);
+            lastLikeSig = sig;
+            likePending = true;
+            setStatus("En cours : j'aime et défilement");
+            log("J'aime #" + sessionLikes + " via " + how);
+        }
+        return skipped;
     }
 
     private long stepSwipe() {

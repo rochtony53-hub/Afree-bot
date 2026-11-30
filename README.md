@@ -44,6 +44,10 @@ adaptative (Android 8+), ronde, et monochrome (icônes thématiques Android 13+)
 - Si le bouton ❤ est dans un grand conteneur cliquable (la vidéo), on tape au centre du bouton
   au lieu de cliquer le conteneur (ce qui mettrait la vidéo en pause).
 - Si l'onglet Shorts disparaît après un appui, la boucle continue tout de suite.
+- **Détection par la couleur du cœur** (Android 11+) : avant chaque j'aime, une petite capture d'écran vérifie si le
+  cœur est orange (déjà aimé) ou vide. Orange → on ne touche pas ; vide → on aime. Rien n'est enregistré : seule la part
+  de pixels orange est calculée. Si la capture est indisponible, le bot se rabat sur le texte et la mémoire des vidéos.
+  Après une mise à jour, désactivez puis réactivez l'accessibilité pour que la permission de capture soit prise en compte.
 - Anti-doublons : chaque vidéo aimée est mémorisée (pseudo + légende, 400 dernières). Si elle revient dans le fil,
   le bot ne la touche pas (un 2e appui retirerait le j'aime). Case « anti-doublons » et bouton « Oublier » dans Réglages.
 - Si AFree affiche « Unable to like the video », le message est fermé (OK) et le compteur est corrigé.

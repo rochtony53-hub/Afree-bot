@@ -112,6 +112,31 @@ final class TextRules {
         return h == 0L ? 1L : h;
     }
 
+    /** Orange d'AFree (~255,122,1) : coeur du bouton j'aime quand la video est deja aimee. */
+    static boolean isOrange(int argb) {
+        int r = (argb >> 16) & 0xFF, g = (argb >> 8) & 0xFF, b = argb & 0xFF;
+        return r >= 215 && g >= 80 && g <= 190 && b <= 80 && (r - g) >= 45;
+    }
+
+    /**
+     * Part de pixels orange dans le disque (cx, cy, rad). px = zone ARGB de largeur w et
+     * hauteur h dont l'origine est (ox, oy) a l'ecran. Retourne -1 si le disque est hors zone.
+     */
+    static float orangeRatio(int[] px, int w, int h, int ox, int oy, int cx, int cy, int rad) {
+        int total = 0, orange = 0;
+        for (int y = cy - rad; y <= cy + rad; y++) {
+            for (int x = cx - rad; x <= cx + rad; x++) {
+                int dx = x - cx, dy = y - cy;
+                if (dx * dx + dy * dy > rad * rad) continue;
+                int ix = x - ox, iy = y - oy;
+                if (ix < 0 || iy < 0 || ix >= w || iy >= h) continue;
+                total++;
+                if (isOrange(px[iy * w + ix])) orange++;
+            }
+        }
+        return total == 0 ? -1f : (float) orange / total;
+    }
+
     /** Remplace les retours a la ligne et coupe : pour le dump et le journal. */
     static String clip(CharSequence cs, int max) {
         if (cs == null) return "";
