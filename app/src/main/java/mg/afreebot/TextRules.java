@@ -60,6 +60,36 @@ final class TextRules {
         return "shorts".equals(s) || "short".equals(s);
     }
 
+    // ---- Actualisation du fil (bouton "refresh" tout en haut de l'ecran) ----
+
+    private static final String[] REFRESH_WORDS = {
+            "refresh", "actualis", "recharg", "reload", "rafra"
+    };
+
+    /** Vrai si le libelle (normalise) est celui d'un bouton d'actualisation. */
+    static boolean isRefreshLabel(String s) {
+        if (s == null || s.isEmpty() || s.length() > 24) return false;
+        for (String w : REFRESH_WORDS) {
+            if (s.contains(w)) return true;
+        }
+        return false;
+    }
+
+    /** Faut-il actualiser ? after = seuil (0 = jamais), consecSkipped = videos deja aimees d'affilee. */
+    static boolean shouldRefresh(int after, int consecSkipped) {
+        return after > 0 && consecSkipped >= after;
+    }
+
+    /**
+     * Attente (ms) apres une actualisation. streak = nombre d'actualisations d'affilee sans
+     * aucune nouvelle video aimee : 1 -> 2,5 s ; 2 -> 8 s ; 3 et plus -> 20 s (evite de marteler AFree).
+     */
+    static long refreshWaitMs(int streak) {
+        if (streak <= 1) return 2500L;
+        if (streak == 2) return 8000L;
+        return 20000L;
+    }
+
     /** Message d'erreur d'AFree (ex. "Unable to like the video / Please try again later."). */
     static boolean isLikeErrorDialog(java.util.List<String> texts) {
         for (String t : texts) {
@@ -98,9 +128,11 @@ final class TextRules {
      */
     static long videoSignature(java.util.List<String> parts) {
         boolean hasHandle = false;
+        boolean strongCaption = false;
         long h = 0xcbf29ce484222325L;
         for (String p : parts) {
             if (p.startsWith("@") && p.length() >= 3) hasHandle = true;
+            else if (p.length() >= 8 && !isGenericCaption(p)) strongCaption = true;
             for (int i = 0; i < p.length(); i++) {
                 h ^= p.charAt(i);
                 h *= 0x100000001b3L;
@@ -108,8 +140,101 @@ final class TextRules {
             h ^= '|';
             h *= 0x100000001b3L;
         }
-        if (!hasHandle) return 0L;
+        // Sans legende propre a la video (ex. "Video sans titre"), le pseudo seul est le meme
+        // pour toutes les videos d'un compte : l'empreinte serait fausse et bloquerait des
+        // videos nouvelles. Dans ce cas on ne s'en sert pas.
+        if (!hasHandle || !strongCaption) return 0L;
         return h == 0L ? 1L : h;
+    }
+
+    /** Legende automatique qui ne distingue pas une video d'une autre. */
+    static boolean isGenericCaption(String p) {
+        return p.contains("sans titre") || p.contains("untitled") || p.contains("no title")
+                || p.contains("sin t\u00edtulo") || p.contains("tsy misy lohateny");
+    }
+
+    // ---- Compteur de j'aime (texte sous le coeur) : permet de verifier qu'un appui a agi ----
+
+    private static final java.util.regex.Pattern COUNT_RE =
+            java.util.regex.Pattern.compile("^(\\d{1,3}([ ,.\\u00A0\\u202F]\\d{3})+|\\d+)$");
+
+    /**
+     * Nombre affiche ("53", "1 234", "1,234"), ou -1 s'il est abrege ("1,2 k", "3 M") ou absent :
+     * un compteur abrege ne bouge pas a chaque j'aime, donc il ne peut pas servir de preuve.
+     */
+    static long parseCount(String s) {
+        if (s == null) return -1L;
+        String t = s.trim();
+        if (t.isEmpty() || t.length() > 14 || !COUNT_RE.matcher(t).matches()) return -1L;
+        StringBuilder d = new StringBuilder();
+        for (int i = 0; i < t.length(); i++) {
+            char c = t.charAt(i);
+            if (c >= '0' && c <= '9') d.append(c);
+        }
+        try {
+            return Long.parseLong(d.toString());
+        } catch (NumberFormatException e) {
+            return -1L;
+        }
+    }
+
+    /**
+     * Compteur de j'aime : premier nombre (de haut en bas) dans la colonne de droite, entre 22 %
+     * et 82 % de la hauteur. texts/cx/cy : textes visibles et leur centre (pixels). -1 si introuvable.
+     */
+    static long likeCountOf(String[] texts, int[] cx, int[] cy, int w, int h) {
+        long best = -1L;
+        int bestY = Integer.MAX_VALUE;
+        for (int i = 0; i < texts.length; i++) {
+            if (cx[i] <= w * 0.78 || cy[i] <= h * 0.22 || cy[i] >= h * 0.82) continue;
+            long v = parseCount(texts[i]);
+            if (v >= 0 && cy[i] < bestY) {
+                bestY = cy[i];
+                best = v;
+            }
+        }
+        return best;
+    }
+
+    static final int OUT_LIKED = 0;       // le j'aime a bien ete pris en compte
+    static final int OUT_UNLIKED = 1;     // un j'aime existant a ete retire par erreur
+    static final int OUT_NO_EFFECT = 2;   // l'appui n'a rien change
+    static final int OUT_UNKNOWN = 3;     // impossible de savoir
+
+    /**
+     * Verdict apres un appui. cb/ca : compteur avant/apres (-1 = inconnu).
+     * sb/sa : bouton coche avant/apres (-1 = inconnu, 0 = non, 1 = oui).
+     */
+    static int likeOutcome(long cb, long ca, int sb, int sa) {
+        if (sb >= 0 && sa >= 0 && sb != sa) return sa == 1 ? OUT_LIKED : OUT_UNLIKED;
+        if (cb >= 0 && ca >= 0) {
+            if (ca == cb + 1) return OUT_LIKED;
+            if (ca == cb - 1) return OUT_UNLIKED;
+            if (ca == cb) return OUT_NO_EFFECT;
+        }
+        return OUT_UNKNOWN;
+    }
+
+    /** Part d'orange du coeur a partir de laquelle on considere le j'aime donne. */
+    static final float RATIO_LIKED = 0.35f;
+
+    /**
+     * Verdict d'apres la couleur du coeur avant/apres l'appui (capture d'ecran, Android 11+).
+     * -1 = couleur illisible. Un coeur qui devient orange (ou gagne 20 points d'orange) = aime ;
+     * une couleur quasi inchangee = l'appui n'a rien fait.
+     */
+    static int ratioOutcome(float before, float after) {
+        if (before < 0f || after < 0f) return OUT_UNKNOWN;
+        if (after >= RATIO_LIKED || after - before >= 0.20f) return OUT_LIKED;
+        if (after <= before + 0.05f) return OUT_NO_EFFECT;
+        return OUT_UNKNOWN;
+    }
+
+    /** Fusionne deux verdicts : s'ils se contredisent, on n'en tire aucune conclusion. */
+    static int mergeOutcome(int a, int b) {
+        if (a == OUT_UNKNOWN) return b;
+        if (b == OUT_UNKNOWN) return a;
+        return a == b ? a : OUT_UNKNOWN;
     }
 
     /** Orange d'AFree (~255,122,1) : coeur du bouton j'aime quand la video est deja aimee. */

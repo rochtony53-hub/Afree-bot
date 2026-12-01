@@ -31,6 +31,8 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -74,6 +76,13 @@ public class MainActivity extends Activity {
     private CheckBox cbFast;
     private CheckBox cbDedupe;
     private ImageView logo;
+    private LicenseManager license;
+    private TextView tvLicStatus;
+    private TextView tvLicInfo;
+    private TextView tvDevice;
+    private EditText etToken;
+    private ScrollView scroll;
+    private static final String WHATSAPP_NUMBER = "261322064574";
     private ObjectAnimator floatAnim;
     private int toggleState = -1;     // -1 = pas encore stylise, 0 = inactif, 1 = en cours
     private int pillColor = 0;
@@ -94,6 +103,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = new Prefs(this);
+        license = new LicenseManager(this);
         setContentView(buildUi());
         autoDetectApp();
         refresh();
@@ -147,6 +157,7 @@ public class MainActivity extends Activity {
 
     private View buildUi() {
         ScrollView sv = new ScrollView(this);
+        scroll = sv;
         sv.setBackgroundColor(c(R.color.bg));
         sv.setFillViewport(false);
         sv.setVerticalScrollBarEnabled(false);
@@ -159,6 +170,7 @@ public class MainActivity extends Activity {
 
         // ---- En-tete : robot + titre ----
         root.addView(buildHeader());
+        root.addView(buildLicenseCard());
 
         // ---- Carte : etat ----
         LinearLayout stateCard = card();
@@ -229,6 +241,18 @@ public class MainActivity extends Activity {
         actions.addView(outlineButton("Autoriser l'arrière-plan (batterie)", R.color.blue, new View.OnClickListener() {
             @Override public void onClick(View v) { openBatterySettings(); }
         }));
+        actions.addView(outlineButton("Calibrer le bouton ❤ (1 appui)", R.color.pink, new View.OnClickListener() {
+            @Override public void onClick(View v) { onCalibrate(AfreeBotService.CAL_LIKE); }
+        }));
+        actions.addView(outlineButton("Calibrer le bouton actualiser ↻", R.color.pink, new View.OnClickListener() {
+            @Override public void onClick(View v) { onCalibrate(AfreeBotService.CAL_REFRESH); }
+        }));
+        actions.addView(ghostButton("Effacer le calibrage du ❤ et la méthode apprise", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                prefs.clearLikeCalibration();
+                toast("Calibrage effacé : le bot réapprend sur ce téléphone");
+            }
+        }));
         actions.addView(outlineButton("Dump de l'écran (dans 6 s)", R.color.blue, new View.OnClickListener() {
             @Override public void onClick(View v) { onDump(); }
         }));
@@ -259,6 +283,9 @@ public class MainActivity extends Activity {
         addField(settings, "like_id", "Identifiant du bouton j'aime (facultatif)", prefs.likeIdPart(), false);
         fields.get("like_id").setInputType(InputType.TYPE_CLASS_TEXT);
         fields.get("like_id").setHint("ex. like_button");
+        addField(settings, "refresh_after", "Actualiser le fil après N vidéos déjà aimées d'affilée (0 = jamais)", String.valueOf(prefs.refreshAfter()), false);
+        addField(settings, "refresh_x", "Bouton actualiser : position X (% de la largeur)", fmt(prefs.refreshXPermille() / 10.0), true);
+        addField(settings, "refresh_y", "Bouton actualiser : position Y (% de la hauteur)", fmt(prefs.refreshYPermille() / 10.0), true);
         cbCoord = new CheckBox(this);
         cbCoord.setText("Utiliser les coordonnées si le bouton est introuvable");
         cbCoord.setTextColor(c(R.color.text));
@@ -322,6 +349,161 @@ public class MainActivity extends Activity {
         root.addView(foot);
 
         return sv;
+    }
+
+    // =====================================================================
+    //  Licence : jeton, code appareil, WhatsApp
+    // =====================================================================
+
+    private View buildLicenseCard() {
+        LinearLayout card = card();
+        card.addView(sectionTitle("Licence", R.color.green));
+
+        tvLicStatus = text("", 14, R.color.amber, true);
+        tvLicInfo = text("", 12, R.color.muted, false);
+        tvLicInfo.setPadding(0, dp(4), 0, 0);
+        card.addView(tvLicStatus);
+        card.addView(tvLicInfo);
+
+        tvDevice = text("", 12, R.color.muted, false);
+        tvDevice.setPadding(0, dp(8), 0, 0);
+        tvDevice.setTextIsSelectable(true);
+        card.addView(tvDevice);
+
+        etToken = new EditText(this);
+        etToken.setHint("Collez votre jeton ici");
+        etToken.setHintTextColor(c(R.color.muted));
+        etToken.setTextColor(c(R.color.text));
+        etToken.setTextSize(12);
+        etToken.setTypeface(Typeface.MONOSPACE);
+        etToken.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        etToken.setMinLines(3);
+        etToken.setGravity(Gravity.TOP | Gravity.START);
+        StateListDrawable bg = new StateListDrawable();
+        bg.addState(new int[]{android.R.attr.state_focused}, rounded(c(R.color.field), 12, c(R.color.green), 2));
+        bg.addState(new int[]{}, rounded(c(R.color.field), 12, c(R.color.border), 1));
+        etToken.setBackground(bg);
+        etToken.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(MATCH, WRAP);
+        ep.topMargin = dp(10);
+        card.addView(etToken, ep);
+
+        card.addView(primaryButton("Activer le jeton", R.color.green, R.color.cyan, new View.OnClickListener() {
+            @Override public void onClick(View v) { onActivateToken(); }
+        }));
+        card.addView(outlineButton("Demander un jeton sur WhatsApp", R.color.green, new View.OnClickListener() {
+            @Override public void onClick(View v) { openWhatsApp(); }
+        }));
+        card.addView(ghostButton("Copier mon code appareil", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                copyText("Code appareil AfreeBot", license.deviceCode());
+                toast("Code appareil copié");
+            }
+        }));
+        return card;
+    }
+
+    private void updateLicenseCard() {
+        int st = license.status();
+        int color;
+        String title;
+        String info;
+        switch (st) {
+            case LicenseManager.ACTIVE:
+                color = R.color.green;
+                title = "● Licence active";
+                info = "Expire le " + LicenseManager.formatDate(license.expiresAt())
+                        + " · reste " + LicenseManager.formatRemaining(license.remainingMs());
+                break;
+            case LicenseManager.EXPIRED:
+                color = R.color.red;
+                title = "● Licence expirée";
+                info = "Demandez un nouveau jeton sur WhatsApp, puis collez-le ci-dessous.";
+                break;
+            case LicenseManager.CLOCK:
+                color = R.color.red;
+                title = "● Heure du téléphone incorrecte";
+                info = "Remettez l'heure exacte (réglage automatique) pour continuer.";
+                break;
+            case LicenseManager.TAMPERED:
+                color = R.color.red;
+                title = "● Données de licence invalides";
+                info = "Collez un nouveau jeton pour réactiver la licence.";
+                break;
+            case LicenseManager.NO_KEY:
+                color = R.color.red;
+                title = "● Licence non configurée";
+                info = "Cette version ne contient pas de clé de licence.";
+                break;
+            default:
+                color = R.color.amber;
+                title = "● Licence requise";
+                info = "Collez le jeton reçu de l'administrateur pour utiliser AfreeBot.";
+                break;
+        }
+        tvLicStatus.setText(title);
+        tvLicStatus.setTextColor(c(color));
+        tvLicInfo.setText(info);
+        tvDevice.setText("Code appareil : " + license.deviceCode());
+    }
+
+    private void onActivateToken() {
+        String token = etToken.getText().toString().trim();
+        if (token.isEmpty()) {
+            toast("Collez d'abord le jeton");
+            return;
+        }
+        int r = license.activate(token);
+        new AlertDialog.Builder(this)
+                .setTitle(r == LicenseManager.A_OK ? "Licence activée" : "Jeton refusé")
+                .setMessage(LicenseManager.describeActivation(r)
+                        + (r == LicenseManager.A_OK
+                        ? "\n\nValable jusqu'au " + LicenseManager.formatDate(license.expiresAt()) + "." : ""))
+                .setPositiveButton("OK", null)
+                .show();
+        if (r == LicenseManager.A_OK) etToken.setText("");
+        refresh();
+    }
+
+    private void openWhatsApp() {
+        String msg = "Bonjour, je souhaite obtenir un jeton AfreeBot.\nCode appareil : " + license.deviceCode();
+        try {
+            Uri u = Uri.parse("https://wa.me/" + WHATSAPP_NUMBER + "?text=" + Uri.encode(msg));
+            startActivity(new Intent(Intent.ACTION_VIEW, u));
+        } catch (Throwable t) {
+            toast("Impossible d'ouvrir WhatsApp");
+        }
+    }
+
+    private void copyText(String label, String text) {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText(label, text));
+        } catch (Throwable ignored) { }
+    }
+
+    /** Calibrage en un appui : AFree s'ouvre, puis une couche invite a toucher le bouton. */
+    private void onCalibrate(int kind) {
+        if (!AfreeBotService.isConnected()) {
+            toast("Activez d'abord le service d'accessibilité");
+            return;
+        }
+        String pkg = prefs.targetPackage();
+        Intent launch = pkg.isEmpty() ? null : getPackageManager().getLaunchIntentForPackage(pkg);
+        if (launch == null) {
+            toast("Choisissez d'abord l'application AFree");
+            return;
+        }
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(launch);
+        } catch (Throwable t) {
+            toast("Ouverture d'AFree impossible");
+            return;
+        }
+        AfreeBotService.startCalibration(kind, 2500);
+        toast("Ouvrez une vidéo Shorts : touchez le bouton quand la consigne apparaît");
     }
 
     private View buildHeader() {
@@ -569,7 +751,10 @@ public class MainActivity extends Activity {
             capTime.setText("durée");
         }
         tvCounters.setText("Total cumulé : " + prefs.totalLikes() + " j'aime · "
-                + prefs.totalSwipes() + " vidéos");
+                + prefs.totalSwipes() + " vidéos"
+                + (running && AfreeBotService.sessionRefreshes > 0
+                ? " · " + AfreeBotService.sessionRefreshes + " actualisation(s)" : ""));
+        updateLicenseCard();
 
         int st = running ? 1 : 0;
         if (st != toggleState) {
@@ -598,6 +783,11 @@ public class MainActivity extends Activity {
         if (AfreeBotService.isRunning()) {
             AfreeBotService.stopBot("arrêt manuel");
             refresh();
+            return;
+        }
+        if (!license.isActive()) {
+            toast("Licence requise : entrez un jeton (ou demandez-en un sur WhatsApp)");
+            scroll.smoothScrollTo(0, 0);
             return;
         }
         if (!isServiceEnabled()) {
@@ -841,6 +1031,9 @@ public class MainActivity extends Activity {
         double entry = num("entry_taps");
         double x = num("like_x");
         double y = num("like_y");
+        double refAfter = num("refresh_after");
+        double refX = num("refresh_x");
+        double refY = num("refresh_y");
 
         if (bad("Attente minimale", minS, 0.2, 300)) return false;
         if (bad("Attente maximale", maxS, 0.2, 600)) return false;
@@ -860,6 +1053,9 @@ public class MainActivity extends Activity {
         if (bad("Appuis sur Shorts", entry, 0, 3)) return false;
         if (bad("Position X", x, 0, 100)) return false;
         if (bad("Position Y", y, 0, 100)) return false;
+        if (bad("Actualiser après N vidéos", refAfter, 0, 1000)) return false;
+        if (bad("Actualiser : position X", refX, 0, 100)) return false;
+        if (bad("Actualiser : position Y", refY, 0, 100)) return false;
 
         prefs.saveAll(
                 (int) Math.round(minS * 1000), (int) Math.round(maxS * 1000),
@@ -868,6 +1064,7 @@ public class MainActivity extends Activity {
                 (int) Math.round(entry),
                 (int) Math.round(x * 10), (int) Math.round(y * 10),
                 cbCoord.isChecked(), fields.get("like_id").getText().toString());
+        prefs.saveRefresh((int) Math.round(refAfter), (int) Math.round(refX * 10), (int) Math.round(refY * 10));
         prefs.setFastMode(cbFast.isChecked());
         prefs.setDedupe(cbDedupe.isChecked());
         return true;
@@ -887,7 +1084,10 @@ public class MainActivity extends Activity {
         fields.get("like_y").setText(fmt(Prefs.DEF_LIKE_Y_PERMILLE / 10.0));
         fields.get("like_id").setText("");
         cbCoord.setChecked(Prefs.DEF_COORD_FALLBACK);
-        cbFast.setChecked(false);
+        fields.get("refresh_after").setText(String.valueOf(Prefs.DEF_REFRESH_AFTER));
+        fields.get("refresh_x").setText(fmt(Prefs.DEF_REFRESH_X_PERMILLE / 10.0));
+        fields.get("refresh_y").setText(fmt(Prefs.DEF_REFRESH_Y_PERMILLE / 10.0));
+        cbFast.setChecked(Prefs.DEF_FAST_MODE);
         cbDedupe.setChecked(true);
         toast("Valeurs par défaut rétablies");
     }

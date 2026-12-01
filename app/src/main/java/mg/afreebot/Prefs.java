@@ -9,8 +9,9 @@ final class Prefs {
     private static final String FILE = "afreebot";
 
     // Valeurs par defaut
-    static final int DEF_MIN_DELAY_MS = 4000;
-    static final int DEF_MAX_DELAY_MS = 9000;
+    static final int DEF_MIN_DELAY_MS = 300;     // 0,3 s : vitesse par defaut
+    static final int DEF_MAX_DELAY_MS = 300;
+    static final boolean DEF_FAST_MODE = true;
     static final int DEF_LIKE_PERCENT = 100;
     static final int DEF_MAX_LIKES = 0;          // 0 = illimite
     static final int DEF_PAUSE_EVERY = 0;        // 0 = pas de pause
@@ -20,6 +21,9 @@ final class Prefs {
     static final int DEF_LIKE_X_PERMILLE = 914;  // 91,4 % de la largeur
     static final int DEF_LIKE_Y_PERMILLE = 469;  // 46,9 % de la hauteur
     static final boolean DEF_COORD_FALLBACK = true;
+    static final int DEF_REFRESH_AFTER = 10;     // actualiser apres 10 videos deja aimees d'affilee (0 = jamais)
+    static final int DEF_REFRESH_X_PERMILLE = 907;   // bouton actualiser : 90,7 % de la largeur
+    static final int DEF_REFRESH_Y_PERMILLE = 80;    // 8,0 % de la hauteur (tout en haut)
 
     private final SharedPreferences sp;
 
@@ -89,9 +93,37 @@ final class Prefs {
     int seenCount() { return seenList().size(); }
     void clearSeen() { sp.edit().putString("seen", "").apply(); }
 
-    boolean fastMode() { return sp.getBoolean("fast_mode", false); }
+    boolean fastMode() { return sp.getBoolean("fast_mode", DEF_FAST_MODE); }
     void setFastMode(boolean v) { sp.edit().putBoolean("fast_mode", v).apply(); }
     int entryTaps() { return clamp(sp.getInt("entry_taps", DEF_ENTRY_TAPS), 0, 3); }
+
+    // ---- Actualisation du fil quand les videos reviennent en boucle ----
+    int refreshAfter() { return clamp(sp.getInt("refresh_after", DEF_REFRESH_AFTER), 0, 1000); }
+    int refreshXPermille() { return clamp(sp.getInt("refresh_x", DEF_REFRESH_X_PERMILLE), 0, 1000); }
+    int refreshYPermille() { return clamp(sp.getInt("refresh_y", DEF_REFRESH_Y_PERMILLE), 0, 1000); }
+
+    void saveRefresh(int after, int xPermille, int yPermille) {
+        sp.edit()
+                .putInt("refresh_after", after)
+                .putInt("refresh_x", xPermille)
+                .putInt("refresh_y", yPermille)
+                .apply();
+    }
+
+    // ---- Apprentissage du bouton j'aime (par telephone) ----
+    int likeStrategy() { return sp.getInt("like_strategy", -1); }
+    void setLikeStrategy(int v) { sp.edit().putInt("like_strategy", v).apply(); }
+
+    /** Position calibree du coeur (1 appui de l'utilisateur), -1 = non calibree. */
+    boolean hasLikeCalibration() { return sp.getInt("like_cal_x", -1) >= 0 && sp.getInt("like_cal_y", -1) >= 0; }
+    int likeCalXPermille() { return clamp(sp.getInt("like_cal_x", 0), 0, 1000); }
+    int likeCalYPermille() { return clamp(sp.getInt("like_cal_y", 0), 0, 1000); }
+    void setLikeCalibration(int xPermille, int yPermille) {
+        sp.edit().putInt("like_cal_x", xPermille).putInt("like_cal_y", yPermille).putInt("like_strategy", -1).apply();
+    }
+    void clearLikeCalibration() {
+        sp.edit().remove("like_cal_x").remove("like_cal_y").putInt("like_strategy", -1).apply();
+    }
 
     // ---- Bouton j'aime ----
     int likeXPermille() { return clamp(sp.getInt("like_x", DEF_LIKE_X_PERMILLE), 0, 1000); }
@@ -123,8 +155,10 @@ final class Prefs {
         saveAll(DEF_MIN_DELAY_MS, DEF_MAX_DELAY_MS, DEF_LIKE_PERCENT, DEF_MAX_LIKES,
                 DEF_PAUSE_EVERY, DEF_PAUSE_MIN_S, DEF_PAUSE_MAX_S, DEF_ENTRY_TAPS,
                 DEF_LIKE_X_PERMILLE, DEF_LIKE_Y_PERMILLE, DEF_COORD_FALLBACK, "");
-        setFastMode(false);
+        setFastMode(DEF_FAST_MODE);
         setDedupe(true);
+        clearLikeCalibration();
+        saveRefresh(DEF_REFRESH_AFTER, DEF_REFRESH_X_PERMILLE, DEF_REFRESH_Y_PERMILLE);
     }
 
     // ---- Compteurs cumules ----

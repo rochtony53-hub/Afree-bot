@@ -31,6 +31,9 @@ jobs:
         with:
           gradle-version: "8.7"
 
+      - name: Tests JVM (règles, jetons de licence, apprentissage du j'aime)
+        run: bash tests/run-tests.sh
+
       - name: Restore keystore (signature stable)
         env:
           KEYSTORE_B64: ${{ secrets.AFREEBOT_KEYSTORE_BASE64 }}
