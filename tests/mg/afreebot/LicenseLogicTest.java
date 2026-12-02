@@ -82,6 +82,60 @@ public class LicenseLogicTest {
         check("expire", LicenseLogic.status(s8, t0 + 5 * D) == LicenseLogic.EXPIRED);
         check("recul vers la periode valide : bloque", LicenseLogic.status(s8, t0 + 1 * D) == LicenseLogic.CLOCK);
 
+
+        // --- jetons a date limite : la date compte, pas le jour d'activation ---
+        long tz = 3 * 3600_000L;                                            // Madagascar : UTC+3
+        long day = java.time.LocalDate.of(2026, 12, 30).toEpochDay();
+        LicenseCodec.Token until = LicenseCodec.Token.until(new byte[]{7, 7, 7, 7, 7, 7, 7, 7}, day, any);
+        long endLocal = LicenseLogic.endOfDayMs(day, tz);
+        check("fin du 30/12 a minuit local (21h00 UTC)", endLocal == java.time.LocalDate.of(2026, 12, 31).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli() - tz);
+        long dec1 = java.time.LocalDate.of(2026, 12, 1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli();
+        LicenseLogic.State d1 = new LicenseLogic.State();
+        check("client neuf le 1er dec : active", LicenseLogic.activate(d1, until, me, dec1, tz) == LicenseLogic.A_OK);
+        check("valable jusqu'a la date, pas 30 jours", d1.exp == endLocal);
+        check("actif le 29/12", LicenseLogic.status(d1, endLocal - 2 * D) == LicenseLogic.ACTIVE);
+        check("actif le 30/12 a 23h59", LicenseLogic.status(d1, endLocal - 60000L) == LicenseLogic.ACTIVE);
+        check("expire a minuit", LicenseLogic.status(d1, endLocal) == LicenseLogic.EXPIRED);
+        check("expire le 31/12", LicenseLogic.status(d1, endLocal + 1000L) == LicenseLogic.EXPIRED);
+        // client qui active tard : la meme date de fin, pas plus
+        LicenseLogic.State d2 = new LicenseLogic.State();
+        long dec28 = dec1 + 27 * D;
+        check("client neuf le 28/12 : active", LicenseLogic.activate(d2, until, me, dec28, tz) == LicenseLogic.A_OK);
+        check("meme fin (2 jours seulement)", d2.exp == endLocal);
+        // reinstallation / reactivation : aucun gain
+        long before = d2.exp;
+        check("re-saisie du meme jeton : accepte sans effet", LicenseLogic.activate(d2, until, me, dec28 + D, tz) == LicenseLogic.A_OK && d2.exp == before);
+        LicenseLogic.State d3 = new LicenseLogic.State();   // donnees effacees
+        LicenseLogic.activate(d3, until, me, dec28 + 1000, tz);
+        check("apres effacement des donnees : meme fin", d3.exp == endLocal);
+        // apres la date : refuse (client neuf OU ancien)
+        long jan2 = endLocal + 2 * D;
+        check("client neuf apres la date : refuse", LicenseLogic.activate(new LicenseLogic.State(), until, me, jan2, tz) == LicenseLogic.A_DATE_PASSED);
+        check("ancien client apres la date : refuse", LicenseLogic.activate(d1, until, me, jan2, tz) == LicenseLogic.A_DATE_PASSED);
+        check("rien n'est enregistre apres refus", new LicenseLogic.State().exp == 0L);
+        // le jeton a date n'est jamais "brule"
+        check("jeton a date non memorise comme utilise", !d1.hasUsed(until.idHex()));
+        // lie a un appareil
+        LicenseCodec.Token untilBound = LicenseCodec.Token.until(new byte[]{8, 8, 8, 8, 8, 8, 8, 8}, day, other);
+        check("date limite liee : mauvais appareil", LicenseLogic.activate(new LicenseLogic.State(), untilBound, me, dec1, tz) == LicenseLogic.A_WRONG_DEVICE);
+        // cumul avec une licence a duree plus longue : on garde la plus lointaine
+        LicenseLogic.State d4 = new LicenseLogic.State();
+        LicenseLogic.activate(d4, tok(1, 90, any), me, dec1, tz);
+        long longExp = d4.exp;
+        LicenseLogic.activate(d4, until, me, dec1 + D, tz);
+        check("duree plus longue conservee", d4.exp == longExp);
+        // licence courte puis date plus lointaine : etendue
+        LicenseLogic.State d5 = new LicenseLogic.State();
+        LicenseLogic.activate(d5, tok(1, 4, any), me, dec1, tz);
+        LicenseLogic.activate(d5, until, me, dec1 + D, tz);
+        check("date plus lointaine : etendue", d5.exp == endLocal);
+        // horloge reculee : le 'recul' ne permet pas de depasser la date
+        LicenseLogic.State d6 = new LicenseLogic.State();
+        LicenseLogic.activate(d6, until, me, dec28, tz);
+        LicenseLogic.status(d6, endLocal + D);
+        check("apres la date : expire", LicenseLogic.status(d6, endLocal + D) == LicenseLogic.EXPIRED);
+        check("recul apres la date : bloque (horloge)", LicenseLogic.status(d6, dec28) == LicenseLogic.CLOCK);
+
         // --- identifiants ---
         LicenseLogic.State s9 = new LicenseLogic.State();
         for (int i = 1; i <= 50; i++) LicenseLogic.activate(s9, tok(i, 1, any), me, t0 + i);

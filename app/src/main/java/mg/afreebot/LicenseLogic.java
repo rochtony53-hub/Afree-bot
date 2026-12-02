@@ -19,6 +19,7 @@ final class LicenseLogic {
     static final int A_WRONG_DEVICE = 3;
     static final int A_ALREADY_USED = 4;
     static final int A_CLOCK = 5;
+    static final int A_DATE_PASSED = 7;
 
     static final long DAY_MS = 86400000L;
     static final long CLOCK_TOLERANCE_MS = 5 * 60 * 1000L;
@@ -46,10 +47,28 @@ final class LicenseLogic {
         return now < s.exp ? ACTIVE : EXPIRED;
     }
 
-    /** Applique un jeton deja verifie (signature OK). Modifie state seulement si A_OK. */
-    static int activate(State s, LicenseCodec.Token t, byte[] myDeviceTag, long now) {
+    /** Fin du dernier jour valable (inclus) d'un jeton a date limite, a l'heure locale (tzOffsetMs). */
+    static long endOfDayMs(long untilEpochDay, long tzOffsetMs) {
+        return (untilEpochDay + 1) * DAY_MS - tzOffsetMs;
+    }
+
+    /**
+     * Applique un jeton deja verifie (signature OK). Modifie state seulement si A_OK.
+     * Jeton a duree : les jours comptent depuis l'activation, usage unique, cumul.
+     * Jeton a date limite : valable jusqu'a cette date quelle que soit l'activation ; reutilisable
+     * sans effet (on ne peut pas gagner de temps en le ressaisissant), refuse apres la date.
+     */
+    static int activate(State s, LicenseCodec.Token t, byte[] myDeviceTag, long now, long tzOffsetMs) {
         if (t.isDeviceBound() && !Arrays.equals(t.device, myDeviceTag)) return A_WRONG_DEVICE;
         if (s.exp != 0L && now + CLOCK_TOLERANCE_MS < s.last) return A_CLOCK;
+        if (t.absolute) {
+            long end = endOfDayMs(t.untilEpochDay, tzOffsetMs);
+            if (now >= end) return A_DATE_PASSED;
+            s.exp = Math.max(s.exp, end);
+            s.act = now;
+            s.last = Math.max(s.last, now);
+            return A_OK;
+        }
         if (s.hasUsed(t.idHex())) return A_ALREADY_USED;
         long base = s.exp > now ? s.exp : now;      // licence en cours : les jours s'ajoutent
         s.exp = base + t.days * DAY_MS;
@@ -57,5 +76,10 @@ final class LicenseLogic {
         s.last = Math.max(s.last, now);
         s.used = s.used.isEmpty() ? t.idHex() : s.used + "," + t.idHex();
         return A_OK;
+    }
+
+    /** Compatibilite : fuseau UTC. */
+    static int activate(State s, LicenseCodec.Token t, byte[] myDeviceTag, long now) {
+        return activate(s, t, myDeviceTag, now, 0L);
     }
 }

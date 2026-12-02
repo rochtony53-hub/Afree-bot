@@ -63,9 +63,16 @@ Positions par défaut : ❤ X 91,4 % · Y 46,9 % ; ↻ X 90,7 % · Y 8,0 % (mesu
 
 AfreeBot demande un **jeton** fourni par l'administrateur (application **AfreeBot Admin**, dépôt `Afreebot-admi`).
 
-- La durée (ex. 4 ou 30 jours) **commence à l'activation** : un jeton jamais utilisé n'expire jamais.
-- Un jeton **ne sert qu'une fois** : une fois activé, il est mémorisé et ne peut plus être réutilisé.
-- Un nouveau jeton activé pendant une licence en cours **ajoute** ses jours.
+Deux types de jetons :
+
+- **Durée** (ex. 4 ou 30 jours) : les jours **commencent à l'activation** ; un jeton jamais utilisé n'expire jamais ;
+  il **ne sert qu'une fois** (mémorisé, il ne peut plus être réutilisé) ; un nouveau jeton activé pendant une licence
+  en cours **ajoute** ses jours.
+- **Date limite** (ex. « jusqu'au 30 décembre ») : valable jusqu'à cette date **incluse**, pour tous les téléphones,
+  nouveaux ou déjà activés. La date compte, pas le jour d'activation : ressaisir le jeton (réinstallation, données
+  effacées) ne rallonge rien. Après la date, le jeton est refusé. Pratique à partager à plusieurs.
+
+Dans les deux cas :
 - Un jeton peut être **lié à un téléphone** (code appareil `A1B2-C3D4` affiché dans l'écran Licence).
 - Le jeton est **signé** (ECDSA P-256) : AfreeBot ne contient que la clé publique, il peut vérifier un jeton mais
   jamais en fabriquer. Reculer l'heure du téléphone suspend la licence.
@@ -75,8 +82,9 @@ AfreeBot demande un **jeton** fourni par l'administrateur (application **AfreeBo
 collez-la dans Termux (elle écrit `app/src/main/assets/license_pubkey.txt`, commit et push). Tant que ce fichier
 contient `NON_CONFIGUREE`, l'application reste verrouillée.
 
-Limite honnête : sans serveur, le « jeton déjà utilisé » est mémorisé sur le téléphone du client ; effacer les données de
-l'application ou réinstaller permet de ressaisir un ancien jeton. Pour une protection totale il faut un registre en ligne.
+Limite honnête : sans serveur, le « jeton déjà utilisé » (jetons à durée) est mémorisé sur le téléphone du client ; effacer
+les données ou réinstaller permet de le ressaisir et de repartir pour la même durée. Les jetons à **date limite** n'ont pas ce
+défaut. Pour une protection totale des jetons à durée il faut un registre en ligne.
 Gardez ce dépôt **privé** : un dépôt public permet à n'importe qui de reconstruire l'application sans licence.
 
 ## Tests

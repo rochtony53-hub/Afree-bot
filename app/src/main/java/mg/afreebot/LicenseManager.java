@@ -43,6 +43,7 @@ final class LicenseManager {
     static final int A_WRONG_DEVICE = LicenseLogic.A_WRONG_DEVICE;
     static final int A_ALREADY_USED = LicenseLogic.A_ALREADY_USED;
     static final int A_CLOCK = LicenseLogic.A_CLOCK;
+    static final int A_DATE_PASSED = LicenseLogic.A_DATE_PASSED;
     static final int A_NO_KEY = 6;
 
     static final long DAY_MS = LicenseLogic.DAY_MS;
@@ -199,7 +200,9 @@ final class LicenseManager {
             if (r.code != LicenseCodec.OK) return A_BAD_SIGNATURE;
             State s = load();
             if (s == null || s.tampered) s = new State();
-            int res = LicenseLogic.activate(s.v, r.token, deviceTag(), System.currentTimeMillis());
+            long nowMs = System.currentTimeMillis();
+            long tz = java.util.TimeZone.getDefault().getOffset(nowMs);
+            int res = LicenseLogic.activate(s.v, r.token, deviceTag(), nowMs, tz);
             if (res == LicenseLogic.A_OK) save(s);
             return res;
         }
@@ -216,6 +219,7 @@ final class LicenseManager {
             case A_BAD_SIGNATURE: return "Jeton invalide (il n'a pas été créé par l'administrateur).";
             case A_WRONG_DEVICE: return "Ce jeton est réservé à un autre appareil.";
             case A_ALREADY_USED: return "Ce jeton a déjà été utilisé. Demandez-en un nouveau.";
+            case A_DATE_PASSED: return "Ce jeton n'est plus valable : sa date limite est dépassée. Demandez-en un nouveau.";
             case A_CLOCK: return "L'heure du téléphone a été reculée. Remettez l'heure exacte puis réessayez.";
             default: return "Licence non configurée dans cette version de l'application.";
         }
