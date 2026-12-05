@@ -122,7 +122,7 @@ final class Prefs {
     /** Ordre des taches melange video par video (defaut : oui). */
     boolean taskShuffle() { return sp.getBoolean("task_shuffle", true); }
     void setTaskShuffle(boolean v) { sp.edit().putBoolean("task_shuffle", v).apply(); }
-    boolean taskFollow() { return sp.getBoolean("task_follow", true); }
+    boolean taskFollow() { return sp.getBoolean("task_follow", false); }   // par defaut : j'aime + commentaires
     boolean taskComment() { return sp.getBoolean("task_comment", true); }
     boolean taskRandom() { return sp.getBoolean("task_random", false); }
 
@@ -234,4 +234,8 @@ final class Prefs {
     long totalFollows() { return sp.getLong("total_follows", 0L); }
     void addComments(int n) { sp.edit().putLong("total_comments", Math.max(0L, totalComments() + n)).apply(); }
     void addFollows(int n) { sp.edit().putLong("total_follows", Math.max(0L, totalFollows() + n)).apply(); }
+    void resetTotals() {
+        sp.edit().putLong("total_likes", 0L).putLong("total_swipes", 0L).putLong("total_comments", 0L)
+                .putLong("total_follows", 0L).apply();
+    }
 }

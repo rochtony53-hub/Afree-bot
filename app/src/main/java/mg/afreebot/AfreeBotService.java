@@ -141,6 +141,15 @@ public class AfreeBotService extends AccessibilityService {
     private int postErrors;             // erreurs "Unable to post comment" pour ce commentaire
     private long settleUntil;            // envoi : delai d'attente avant de compter le commentaire
     private int followStage;             // suivre : 0 chercher le bouton, 1 lire sa couleur
+    private static final long SHOT_GAP = 380;   // ecart minimal entre deux captures d'ecran (Android : ~333 ms)
+    private int likeRetries;             // j'aime : nouveaux essais sur la video courante
+    private long lastActAt;              // dernier geste envoye (surveillance anti-blocage)
+    private long idleOkUntil;            // attente voulue (pause, actualisation) : pas d'alerte avant
+    private int stallResets;
+    private long followStartedAt;        // suivre : heure d'ouverture du profil
+    private int followOpenTries;
+    private boolean followAbandoned;     // suivre : profil jamais reconnu, on s'en echappe
+    private int noVideoRescans;          // ecran sans video reconnue : nouvelles lectures avant de defiler
     private boolean followNoProbe;       // suivre : capture indisponible pour ce profil
     private int followTaps;
     private int followArea;
@@ -333,6 +342,12 @@ public class AfreeBotService extends AccessibilityService {
         }
         running = true;
         licenseCheckedAt = SystemClock.uptimeMillis();
+        lastActAt = licenseCheckedAt;
+        idleOkUntil = 0L;
+        stallResets = 0;
+        likeRetries = 0;
+        noVideoRescans = 0;
+        followAbandoned = false;
         consecSkipped = 0;
         refreshStreak = 0;
         sessionRefreshes = 0;
@@ -524,6 +539,7 @@ public class AfreeBotService extends AccessibilityService {
         Screen scr = scan(root);
         curScreen = scr;
         try {
+            if (watchdog(SystemClock.uptimeMillis())) return 250;
             long r = handleInterrupts(scr);
             if (r > 0) return r;
             switch (phase) {
@@ -547,6 +563,36 @@ public class AfreeBotService extends AccessibilityService {
             curScreen = null;
             releaseScreen(scr);
         }
+    }
+
+    /**
+     * Anti-blocage : si le bot est dans la boucle principale (j'aime / defilement) mais n'a plus envoye aucun
+     * geste depuis longtemps (hors pause voulue), on repart de zero sur l'ecran courant : nouvelle lecture,
+     * nouvel appui ; au 2e blocage de suite, on defile.
+     */
+    private boolean watchdog(long now) {
+        if (phase != PH_LIKE && phase != PH_PROBE && phase != PH_VERIFY && phase != PH_SWIPE) return false;
+        if (now < idleOkUntil || gestureBusy) return false;
+        long limit = Math.max(20000L, prefs.maxDelayMs() * 2L + 10000L);
+        if (now - lastActAt < limit) return false;
+        int n = stallResets + 1;
+        log("Aucune action depuis " + ((now - lastActAt) / 1000) + " s : on relance le travail sur cet écran (" + n + ")");
+        lastActAt = now;
+        planned = false;
+        tasksMask = 0;
+        vPending = false;
+        vStage = 0;
+        vRestoring = false;
+        probeState = 0;
+        probeToken++;
+        blobState = 0;
+        blobToken++;
+        noVideoStreak = 0;
+        noVideoRescans = 0;
+        likeRetries = 0;
+        phase = (n % 2 == 0) ? PH_SWIPE : PH_LIKE;
+        stallResets = n;
+        return true;
     }
 
     private long stepEntry(AccessibilityNodeInfo root) {
@@ -619,8 +665,14 @@ public class AfreeBotService extends AccessibilityService {
             cx[i] = it.b.centerX();
             cy[i] = it.b.centerY();
         }
-        return TextRules.classifyScreen(TextRules.isAdScreen(s.texts), likeNode,
-                TextRules.videoEvidence(tx, cx, cy, s.w, s.h), s.colIcons.size());
+        boolean ad = TextRules.isAdScreen(s.texts);
+        int ev = TextRules.videoEvidence(tx, cx, cy, s.w, s.h);
+        int kind = TextRules.classifyScreen(ad, likeNode, ev, s.colIcons.size());
+        // apres 2 lectures sans video reconnue (hors publicite) : un seul indice suffit, on ne defile pas a vide
+        if (kind == TextRules.KIND_NONE && !ad && noVideoRescans >= 2 && (ev >= 1 || s.colIcons.size() >= 2)) {
+            kind = TextRules.KIND_VIDEO;
+        }
+        return kind;
     }
 
     private long fingerprintOf(Screen s) {
@@ -672,6 +724,7 @@ public class AfreeBotService extends AccessibilityService {
                 taskOrder = TextRules.orderTasks(tasksMask, false, rnd);
             }
             planned = true;
+            likeRetries = 0;
             outcome = 0;
             if (taskOrder.length > 1) log("Ordre de cette vidéo : " + orderNames(taskOrder));
             if (prefs.taskRandom() || tasksMask != TextRules.T_LIKE) {
@@ -685,7 +738,7 @@ public class AfreeBotService extends AccessibilityService {
             boolean probing = canProbe();
             if (probing) {
                 // Android limite les captures d'ecran (~1 toutes les 333 ms)
-                long wait = 450 - (SystemClock.uptimeMillis() - lastShotAt);
+                long wait = SHOT_GAP - (SystemClock.uptimeMillis() - lastShotAt);
                 if (wait > 0) return wait + 20;
             }
             tasksMask &= ~TextRules.T_LIKE;
@@ -732,8 +785,14 @@ public class AfreeBotService extends AccessibilityService {
 
     /** Aucune publication video a l'ecran (publicite, fil vide) : JAMAIS de clic, on defile. */
     private long stepNoVideo() {
-        noVideoStreak++;
         boolean ad = lastKind == TextRules.KIND_AD;
+        if (!ad && noVideoRescans < 2) {
+            // video en cours de chargement / retour de profil : on relit l'ecran avant de defiler
+            noVideoRescans++;
+            setStatus(Lang.t("Lecture de l'écran…", "Reading the screen…"));
+            return 400;
+        }
+        noVideoStreak++;
         setStatus(ad ? Lang.t("Publicité détectée : aucun clic", "Ad detected: no click")
                 : Lang.t("Pas de publication vidéo : aucun clic", "No video post: no click"));
         log((ad ? "Publicité" : "Écran sans vidéo (ni ❤, ni commentaires)")
@@ -752,7 +811,8 @@ public class AfreeBotService extends AccessibilityService {
             return 1500;
         }
         phase = PH_SWIPE;
-        return ad ? 900 : 500;
+        noVideoRescans = 0;
+        return ad ? 900 : 400;
     }
 
     /** Fin du travail sur une video : actualiser si tout est deja fait depuis N videos, sinon suivante. */
@@ -933,6 +993,11 @@ public class AfreeBotService extends AccessibilityService {
             vY = hp[1];
         } else {
             log("Appui j'aime impossible (" + how + ")");
+            if (likeRetries < 2) {
+                likeRetries++;
+                tasksMask |= TextRules.T_LIKE;      // on retente tout de suite : jamais de video laissee sans j'aime
+                log("Nouvel essai du j'aime (" + likeRetries + "/2)");
+            }
         }
         return false;
     }
@@ -1053,7 +1118,7 @@ public class AfreeBotService extends AccessibilityService {
     private long stepVerify(AccessibilityNodeInfo root) {
         long now = SystemClock.uptimeMillis();
         if (vStage == 0 && canProbe()) {
-            long wait = 450 - (now - lastShotAt);
+            long wait = SHOT_GAP - (now - lastShotAt);
             if (wait > 0) return wait + 20;
             if (launchProbe(vX, vY, 0L)) {
                 vStage = 1;
@@ -1142,10 +1207,17 @@ public class AfreeBotService extends AccessibilityService {
         } else if (out == TextRules.OUT_NO_EFFECT) {
             if (vSig != 0L) prefs.forgetSeen(vSig);
             log("J'aime sans effet (" + name + " ; " + proof + ") : non compté, autre méthode au prochain essai");
+            if (likeRetries < 2) {
+                likeRetries++;
+                tasksMask |= TextRules.T_LIKE;      // nouvel essai immediat sur cette video
+                log("Nouvel essai du j'aime (" + likeRetries + "/2)");
+            }
         } else {
             // Aucune preuve (couleur / compteur / etat illisibles) : on NE l'ajoute PAS au compteur de j'aime
             // confirmes (il serait faux si l'appui n'a rien fait). Compteur separe "non verifies".
             sessionUnverified++;
+            sessionLikes++;                 // l'appui est parti sans erreur : compte comme j'aime (le detail reste visible)
+            prefs.addLikes(1);
             outcome = 1;
             refreshStreak = 0;
             if (vSig != 0L) prefs.markSeen(vSig);
@@ -1164,7 +1236,7 @@ public class AfreeBotService extends AccessibilityService {
     private long afterLike(boolean skipped) {
         if (vPending) {
             phase = PH_VERIFY;
-            return 650;
+            return 420;
         }
         phase = PH_LIKE;
         long d = randomDelayMs();
@@ -1226,6 +1298,7 @@ public class AfreeBotService extends AccessibilityService {
             log("Actualisation échouée (" + how + ")");
         }
         long wait = TextRules.refreshWaitMs(refreshStreak);
+        idleOkUntil = SystemClock.uptimeMillis() + wait + 5000L;
         if (refreshStreak > 1) log("Peu de nouvelles vidéos : attente de " + (wait / 1000) + " s");
         return wait;
     }
@@ -1242,7 +1315,8 @@ public class AfreeBotService extends AccessibilityService {
         tasksMask = 0;
         swipedSince = true;
         phase = PH_LIKE;
-        long settle = prefs.fastMode() ? 400 + rnd.nextInt(250) : 1200 + rnd.nextInt(600);
+        long settle = prefs.fastMode() ? 300 + rnd.nextInt(150) : 1200 + rnd.nextInt(600);
+        noVideoRescans = 0;
         int pe = prefs.pauseEvery();
         if (pe > 0 && sessionSwipes % pe == 0) {
             int lo = prefs.pauseMinS();
@@ -1250,6 +1324,7 @@ public class AfreeBotService extends AccessibilityService {
             int sec = lo + rnd.nextInt(hi - lo + 1);
             setStatus(Lang.t("Pause de ", "Pause of ") + sec + " s");
             log("Pause de " + sec + " s après " + sessionSwipes + " vidéos");
+            idleOkUntil = SystemClock.uptimeMillis() + settle + sec * 1000L + 5000L;
             return settle + sec * 1000L;
         }
         return settle;
@@ -1267,6 +1342,10 @@ public class AfreeBotService extends AccessibilityService {
 
     private boolean inCommentFlow() {
         return phase == PH_C_TYPE || phase == PH_C_SEND || phase == PH_C_CLOSE;
+    }
+
+    private boolean inListFlow() {
+        return phase == PH_L_LIST || phase == PH_L_ITEM || phase == PH_L_BACK;
     }
 
     private boolean inFollowFlow() {
@@ -1346,7 +1425,7 @@ public class AfreeBotService extends AccessibilityService {
             return 300;
         }
         phase = PH_C_TYPE;
-        return 1300;
+        return 900;
     }
 
     /** 2e nombre (de haut en bas) de la colonne de droite = compteur de commentaires. */
@@ -1470,12 +1549,12 @@ public class AfreeBotService extends AccessibilityService {
     private long stepCommentType(AccessibilityNodeInfo root, Screen scr) {
         flowTicks++;
         if (!sheetOpen(scr)) {
-            if (flowTicks > 6) {
+            if (flowTicks > 10) {
                 log("Feuille de commentaires introuvable : tâche abandonnée");
                 phase = PH_LIKE;
                 return 300;
             }
-            return 700;
+            return 450;
         }
         AccessibilityNodeInfo in = findInputNode(root);
         boolean ok = false;
@@ -1507,7 +1586,7 @@ public class AfreeBotService extends AccessibilityService {
         log("Commentaire saisi : « " + TextRules.clip(curComment, 40) + " »");
         flowTries = 0;
         phase = PH_C_SEND;
-        return 700;
+        return 450;
     }
 
     /** Zone de recherche du bouton orange "envoyer" : la ligne du champ de saisie, cote droit. */
@@ -1525,7 +1604,7 @@ public class AfreeBotService extends AccessibilityService {
 
     /** Delai restant avant la prochaine capture d'ecran (Android en limite le rythme). */
     private long shotWait() {
-        return 450 - (SystemClock.uptimeMillis() - lastShotAt);
+        return SHOT_GAP - (SystemClock.uptimeMillis() - lastShotAt);
     }
 
     private boolean launchBlob(int[] r, Screen scr) {
@@ -1725,10 +1804,10 @@ public class AfreeBotService extends AccessibilityService {
         if (canProbe() && sawOrange) {
             verifyRounds = 0;
             sendStage = 2;       // verification par capture ; sinon l'ancienne verification (texte reste dans le champ ?)
-            return 1100;
+            return 800;
         }
         phase = PH_C_CLOSE;
-        return 1100;
+        return 800;
     }
 
     private void commentSent() {
@@ -1836,6 +1915,10 @@ public class AfreeBotService extends AccessibilityService {
         }
         flowTicks = 0;
         flowTries = 0;
+        followStartedAt = SystemClock.uptimeMillis();
+        followOpenTries = 0;
+        followAbandoned = false;
+        unknownBackReset();
         followClicked = false;
         followStage = 0;
         followNoProbe = false;
@@ -1861,7 +1944,11 @@ public class AfreeBotService extends AccessibilityService {
             return 300;
         }
         phase = PH_F_CLICK;
-        return 1500;
+        return 800;
+    }
+
+    private void unknownBackReset() {
+        backTries = 0;
     }
 
     /**
@@ -1872,15 +1959,45 @@ public class AfreeBotService extends AccessibilityService {
      */
     private long stepFollowClick(AccessibilityNodeInfo root, Screen scr) {
         flowTicks++;
+        long since = SystemClock.uptimeMillis() - followStartedAt;
         if (!TextRules.isProfileScreen(scr.texts)) {
-            if (flowTicks > 8) {
-                log("Le profil ne s'est pas ouvert : suivi abandonné");
-                phase = PH_LIKE;
+            boolean stillVideo = classifyScreen(scr, false) == TextRules.KIND_VIDEO;
+            if (stillVideo) {
+                // le profil ne s'est pas ouvert : on retouche le pseudo (2 fois), puis on abandonne sans bruit
+                if (followOpenTries < 2 && since > 2500L + followOpenTries * 2500L) {
+                    followOpenTries++;
+                    int[] sc = screen();
+                    boolean ok = false;
+                    Found f = find(root, handleMatcher(sc[0], sc[1]));
+                    if (f != null) {
+                        ok = click(f);
+                        release(f);
+                    } else if (prefs.coordFallback()) {
+                        ok = tap(sc[0] * 0.32f, sc[1] * 0.767f);
+                    }
+                    log("Le profil ne s'ouvre pas : nouvel appui sur le pseudo (" + followOpenTries + "/2, "
+                            + (ok ? "ok" : "échec") + ")");
+                    return 900;
+                }
+                if (followOpenTries >= 2 && since > 9000L) {
+                    log("Le profil ne s'est pas ouvert : suivi abandonné");
+                    phase = PH_LIKE;
+                    return 300;
+                }
+                return 400;
+            }
+            // ecran de chargement / profil pas encore reconnu : on attend (le profil peut etre tres lent)
+            setStatus(Lang.t("Ouverture du profil… ", "Opening the profile… ") + (since / 1000) + " s");
+            if (since > 45000L) {
+                log("Profil jamais reconnu après 45 s : retour vers la vidéo");
+                followAbandoned = true;
+                backTries = 0;
+                phase = PH_F_BACK;
                 return 300;
             }
-            return 700;
+            return 400;
         }
-        if (flowTicks > 70) {
+        if (since > 75000L) {
             log("Suivi trop long : abandon, retour à la vidéo");
             return followFinish(false, false);
         }
@@ -1896,11 +2013,12 @@ public class AfreeBotService extends AccessibilityService {
                 log("Le bouton Suivre a changé après l'appui : suivi confirmé");
                 return followFinish(true, true);
             }
-            if (flowTries < 38) {
-                flowTries++;                // le bouton arrive parfois apres ~20 s : on attend jusqu'a ~35 s
-                return 800;
+            long waited = SystemClock.uptimeMillis() - followStartedAt;
+            if (waited < 45000L) {          // le bouton arrive parfois apres ~20 s : on attend jusqu'a ~45 s
+                setStatus(Lang.t("Attente du bouton Suivre… ", "Waiting for the Follow button… ") + (waited / 1000) + " s");
+                return 400;
             }
-            log("Pas de bouton Suivre sur ce profil après 35 s : on revient à la vidéo");
+            log("Pas de bouton Suivre sur ce profil après 45 s : on revient à la vidéo");
             return followFinish(false, false);
         }
         if (followNoProbe || !canProbe()) {
@@ -1910,7 +2028,7 @@ public class AfreeBotService extends AccessibilityService {
                 release(fb);
                 followClicked = true;
                 log("Bouton Suivre touché sans vérification de couleur (" + (ok ? "ok" : "échec") + ")");
-                return 1400;
+                return 800;
             }
             release(fb);
             return followFinish(true, true);
@@ -1985,7 +2103,7 @@ public class AfreeBotService extends AccessibilityService {
         followClicked = true;
         followTaps++;
         log("Bouton Suivre " + why + " (" + (ok ? "ok" : "échec") + ")");
-        return 1400;
+        return 800;
     }
 
     /** Fin de la tache suivre : confirmed = compter un suivi ; known = le compte est bien suivi (a memoriser). */
@@ -2001,7 +2119,7 @@ public class AfreeBotService extends AccessibilityService {
         if (known && handleKey != 0L) prefs.markFollowed(handleKey);
         scrollLeft = 0;           // retour immediat (fleche en haut) vers la video
         phase = PH_F_SCROLL;
-        return 400;
+        return 150;
     }
 
     private long stepFollowScroll() {
@@ -2017,15 +2135,25 @@ public class AfreeBotService extends AccessibilityService {
         }
         backTries = 0;
         phase = PH_F_BACK;
-        return 300;
+        return 200;
     }
 
     private long stepFollowBack(Screen scr) {
-        if (!TextRules.isProfileScreen(scr.texts)) {
+        boolean profile = TextRules.isProfileScreen(scr.texts);
+        if (!profile && followAbandoned && classifyScreen(scr, false) != TextRules.KIND_VIDEO && backTries < 4) {
+            // le profil n'a jamais ete reconnu mais l'ecran n'est pas la video : on recule (fleche d'abord)
+            backTries++;
+            boolean ok = (backTries % 2 == 1) ? clickBackArrow(scr) : performGlobalAction(GLOBAL_ACTION_BACK);
+            log("Retour depuis un écran inconnu (" + ((backTries % 2 == 1) ? "flèche en haut" : "retour système")
+                    + ", " + (ok ? "ok" : "échec") + ")");
+            return 700;
+        }
+        if (!profile) {
             phase = PH_LIKE;
             backTries = 0;
+            followAbandoned = false;
             log("Retour au fil des vidéos");
-            return 700;
+            return 400;
         }
         backTries++;
         if (backTries > 8) {
@@ -2036,7 +2164,7 @@ public class AfreeBotService extends AccessibilityService {
         boolean ok = (backTries % 2 == 1) ? clickBackArrow(scr) : performGlobalAction(GLOBAL_ACTION_BACK);
         log("Retour depuis le profil (" + ((backTries % 2 == 1) ? "flèche en haut" : "retour système")
                 + ", " + (ok ? "ok" : "échec") + ")");
-        return 1000;
+        return 600;
     }
 
     // =====================================================================
@@ -2213,7 +2341,7 @@ public class AfreeBotService extends AccessibilityService {
         if (scrollFirst) {
             scrollFirst = false;
             scrollList();
-            return 900 + rnd.nextInt(500);
+            return 550 + rnd.nextInt(250);
         }
         Cand pick = null;
         long sig = 17L;
@@ -2229,7 +2357,7 @@ public class AfreeBotService extends AccessibilityService {
             }
             setStatus(Lang.t("Défilement de la liste…", "Scrolling the list…"));
             scrollList();
-            return 1000 + rnd.nextInt(600);
+            return 600 + rnd.nextInt(300);
         }
         listEnd = 0;
         lastListSig = 0L;
@@ -2238,7 +2366,7 @@ public class AfreeBotService extends AccessibilityService {
         log("Ouverture : " + pick.name + " (" + (ok ? "ok" : "échec") + ")");
         setStatus((mode == Prefs.MODE_VIDEO ? Lang.t("Vidéo : ", "Video: ") : Lang.t("Chaîne : ", "Channel: ")) + pick.name);
         phase = PH_L_ITEM;
-        return 1400;
+        return 900;
     }
 
     private void itemInit(long key, String name, int x, int y, int ax, int ay) {
@@ -2267,7 +2395,7 @@ public class AfreeBotService extends AccessibilityService {
     private long finishItem() {
         phase = PH_L_BACK;
         backTries = 0;
-        return 600;
+        return 300;
     }
 
     private long giveUpItem() {
@@ -2289,25 +2417,25 @@ public class AfreeBotService extends AccessibilityService {
 
     private long stepVideoItem(Screen scr) {
         if (!TextRules.isVideoDetail(scr.texts)) {
-            if (itemOpenTries == 0 && itemTicks == 5 && curAx > 0) {   // la carte ne s'est pas ouverte : miniature
+            if (itemOpenTries == 0 && itemTicks == 8 && curAx > 0) {   // la carte ne s'est pas ouverte : miniature
                 itemOpenTries++;
                 tap(curAx, curAy);
                 log("La vidéo ne s'ouvre pas : on touche la miniature");
                 return 1500;
             }
-            if (itemTicks > 12) {
+            if (itemTicks > 20) {
                 log("La vidéo ne s'est pas ouverte : on passe");
                 return giveUpItem();
             }
-            return 700;
+            return 450;
         }
         Item num = likeCount(scr);
         if (num == null) {
-            if (itemTicks > 16) {
+            if (itemTicks > 28) {
                 log("Bouton j'aime introuvable sur la page : on passe");
                 return giveUpItem();
             }
-            return 700;
+            return 450;
         }
         int px = num.b.centerX() - Math.round(scr.w * 0.02f);
         int py = num.b.centerY();
@@ -2363,7 +2491,7 @@ public class AfreeBotService extends AccessibilityService {
             itemClicked = true;
             itemTaps++;
             log("Vidéo : j'aime touché (" + (ok ? "ok" : "échec") + ")");
-            return 1300;
+            return 700;
         }
         if (orange) {
             sessionLikes++;
@@ -2376,7 +2504,7 @@ public class AfreeBotService extends AccessibilityService {
             boolean ok = tap(px, py);
             itemTaps++;
             log("Le cœur n'est pas orange : nouvel appui (" + (ok ? "ok" : "échec") + ")");
-            return 1300;
+            return 700;
         }
         log("J'aime non confirmé : on passe");
         return giveUpItem();
@@ -2394,17 +2522,18 @@ public class AfreeBotService extends AccessibilityService {
     private long stepChannelItem(Screen scr) {
         Item btn = channelButton(scr);
         if (btn == null) {
-            if (itemOpenTries == 0 && itemTicks == 6 && !collectCands(scr).isEmpty()) {
+            if (itemOpenTries == 0 && itemTicks == 10 && !collectCands(scr).isEmpty()) {
                 itemOpenTries++;                 // la ligne ne s'est pas ouverte : on retouche
                 tap(curAx, curAy);
                 log("La chaîne ne s'ouvre pas : nouvel essai");
                 return 1500;
             }
-            if (itemTicks > 42) {                // le bouton peut arriver apres ~20 s : on attend jusqu'a ~35 s
-                log("Bouton Follow introuvable (35 s) : on passe");
+            if (itemTicks > 80) {                // le bouton peut arriver apres ~20 s : on attend jusqu'a ~36 s
+                log("Bouton Follow introuvable (36 s) : on passe");
                 return giveUpItem();
             }
-            return 800;
+            setStatus(Lang.t("Attente du bouton Follow… ", "Waiting for the Follow button… ") + (itemTicks * 450 / 1000) + " s");
+            return 450;
         }
         int st = TextRules.channelFollowState(btn.t);
         int bx = btn.b.centerX();
@@ -2420,7 +2549,7 @@ public class AfreeBotService extends AccessibilityService {
             itemTaps++;
             itemClickTick = itemTicks;
             log("Chaîne : Follow touché (" + (ok ? "ok" : "échec") + ")");
-            return 1500;
+            return 800;
         }
         if (st == 2) {
             sessionFollows++;
@@ -2429,13 +2558,13 @@ public class AfreeBotService extends AccessibilityService {
             log("Suivi confirmé #" + sessionFollows + " : " + curName);
             return finishItem();
         }
-        if (itemTicks - itemClickTick < 3) return 800;
+        if (itemTicks - itemClickTick < 5) return 450;
         if (itemTaps < 2) {
             boolean ok = tap(bx, by);
             itemTaps++;
             itemClickTick = itemTicks;
             log("Toujours « Follow » : nouvel appui (" + (ok ? "ok" : "échec") + ")");
-            return 1500;
+            return 900;
         }
         log("Suivi non confirmé : on passe");
         return giveUpItem();
@@ -2478,7 +2607,7 @@ public class AfreeBotService extends AccessibilityService {
             how = "retour système";
         }
         log("Retour vers la liste (" + how + ", " + (ok ? "ok" : "échec") + ")");
-        return 1100;
+        return 700;
     }
 
     // =====================================================================
@@ -2807,7 +2936,7 @@ public class AfreeBotService extends AccessibilityService {
             return 1000;
         }
         // 1b) Feuille de commentaires ouverte alors qu'on ne commente pas : on la ferme
-        if (!inCommentFlow() && sheetOpen(sc)) {
+        if (!inCommentFlow() && !inListFlow() && sheetOpen(sc)) {
             closeTries++;
             if (closeTries > 8) {
                 stopInternal(Lang.t("feuille de commentaires impossible à fermer", "cannot close the comments sheet"));
@@ -2819,7 +2948,7 @@ public class AfreeBotService extends AccessibilityService {
         }
         if (!inCommentFlow()) closeTries = 0;
         // 2) Profil d'utilisateur ouvert par erreur : retour (sauf pendant la tache "suivre")
-        if (!inFollowFlow() && TextRules.isProfileScreen(sc.texts)) {
+        if (!inFollowFlow() && !inListFlow() && TextRules.isProfileScreen(sc.texts)) {
             profileTries++;
             if (profileTries > 8) {
                 stopInternal(Lang.t("bloqué sur un profil (retour impossible)", "stuck on a profile (cannot go back)"));
@@ -2908,6 +3037,8 @@ public class AfreeBotService extends AccessibilityService {
         b.addStroke(new GestureDescription.StrokeDescription(p, 0, Math.max(1L, durationMs)));
         gestureBusy = true;
         gestureStartedAt = SystemClock.uptimeMillis();
+        lastActAt = gestureStartedAt;
+        stallResets = 0;
         boolean accepted;
         try {
             accepted = dispatchGesture(b.build(), new GestureResultCallback() {

@@ -5,6 +5,7 @@ import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ComponentName;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
@@ -299,6 +300,23 @@ public class MainActivity extends Activity {
         tvCounters.setGravity(Gravity.CENTER);
         tvCounters.setPadding(0, dp(10), 0, dp(14));
         root.addView(tvCounters);
+        root.addView(ghostButton(t("Remettre les compteurs à zéro", "Reset the counters to zero"), new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                new AlertDialog.Builder(MainActivity.this)
+                        .setMessage(t("Remettre à zéro les compteurs cumulés (j'aime, vidéos, commentaires, suivis) ? "
+                                + "La mémoire des vidéos déjà traitées n'est pas touchée.",
+                                "Reset the cumulative counters (likes, videos, comments, follows) to zero? "
+                                + "The memory of already processed videos is not touched."))
+                        .setPositiveButton(t("Remettre à zéro", "Reset"), new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface d, int w) {
+                                prefs.resetTotals();
+                                refresh();
+                            }
+                        })
+                        .setNegativeButton(t("Annuler", "Cancel"), null)
+                        .show();
+            }
+        }));
 
         licenseCardView = buildLicenseCard();
         root.addView(licenseCardView);
@@ -1143,8 +1161,8 @@ public class MainActivity extends Activity {
             tvCounters.setText("Total: " + prefs.totalLikes() + " likes · "
                     + prefs.totalSwipes() + " videos · " + prefs.totalComments() + " comments · "
                     + prefs.totalFollows() + " follows"
-                    + (running ? "\nSession: " + AfreeBotService.sessionLikes + " confirmed like(s)"
-                    + (AfreeBotService.sessionUnverified > 0 ? " (+" + AfreeBotService.sessionUnverified + " unverified)" : "")
+                    + (running ? "\nSession: " + AfreeBotService.sessionLikes + " like(s)"
+                    + (AfreeBotService.sessionUnverified > 0 ? " (incl. " + AfreeBotService.sessionUnverified + " unverified)" : "")
                     + " · " + AfreeBotService.sessionComments + " comment(s) · "
                     + AfreeBotService.sessionFollows + " follow(s) · "
                     + AfreeBotService.sessionRefreshes + " refresh(es)" : ""));
@@ -1152,8 +1170,8 @@ public class MainActivity extends Activity {
             tvCounters.setText("Total cumulé : " + prefs.totalLikes() + " j'aime · "
                     + prefs.totalSwipes() + " vidéos · " + prefs.totalComments() + " commentaires · "
                     + prefs.totalFollows() + " suivis"
-                    + (running ? "\nSession : " + AfreeBotService.sessionLikes + " j'aime confirmé(s)"
-                    + (AfreeBotService.sessionUnverified > 0 ? " (+" + AfreeBotService.sessionUnverified + " non vérifié(s))" : "")
+                    + (running ? "\nSession : " + AfreeBotService.sessionLikes + " j'aime"
+                    + (AfreeBotService.sessionUnverified > 0 ? " (dont " + AfreeBotService.sessionUnverified + " non vérifié(s))" : "")
                     + " · " + AfreeBotService.sessionComments + " commentaire(s) · "
                     + AfreeBotService.sessionFollows + " suivi(s) · "
                     + AfreeBotService.sessionRefreshes + " actualisation(s)" : ""));

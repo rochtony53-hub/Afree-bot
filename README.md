@@ -59,6 +59,26 @@ compteur lu, bouton actualiser…). Collez-le pour comprendre pourquoi un télé
 
 Positions par défaut : ❤ X 91,4 % · Y 46,9 % ; ↻ X 90,7 % · Y 8,0 % (mesurées sur un écran 1080×2400).
 
+## Nouveautés 1.9.5 : compteurs alignés, tâches par défaut
+
+- **Compteurs** : un j'aime « envoyé sans erreur mais non vérifiable » est désormais compté dans le total (avant, il était
+  seulement affiché à part, d'où un compteur du bot plus bas que celui d'AFree). Le détail « dont N non vérifié(s) » reste affiché.
+  Nouveau bouton **Remettre les compteurs à zéro** (écran principal) pour comparer avec AFree à partir de 0.
+- **Tâches par défaut** : j'aime + commentaires (Suivre décoché sur une installation neuve ; un réglage déjà enregistré est conservé).
+- Commentaires : ouverture de la feuille, saisie et envoi un peu plus rapides (la vérification après envoi est inchangée).
+
+## Nouveautés 1.9.4 : plus rapide, plus fiable
+
+- **Plus rapide** : attentes fixes raccourcies partout (vérification du j'aime ~420 ms, défilement ~300-450 ms, profil / suivre,
+  listes Vidéo et Chaîne). L'écart entre deux captures d'écran passe à 380 ms (limite Android ~333 ms).
+- **Jamais de vidéo sans j'aime (Courte)** : si l'appui échoue ou n'a aucun effet, le bot réessaie tout de suite (2 fois) avant de
+  passer. Un écran sans vidéo reconnue (chargement, retour de profil) est relu 2 fois avant de défiler, puis un seul indice suffit.
+- **Anti-blocage** : si le bot ne fait plus aucun geste depuis ~20 s (hors pauses voulues), il repart de zéro sur l'écran courant
+  (nouvelle lecture et nouvel appui) ; au 2e blocage de suite il défile.
+- **Suivre (profil)** : attente par le temps (jusqu'à 45 s pour l'ouverture du profil comme pour le bouton Follow), nouvel appui sur
+  le pseudo si le profil ne s'ouvre pas, et si le profil n'est jamais reconnu le bot recule proprement au lieu de défiler dessus.
+- Modes Vidéo / Chaîne : plus de retour automatique « profil / commentaires ouverts par erreur » pendant ces modes.
+
 ## Nouveautés 1.9.3 : modes Vidéo et Chaîne, menu du bouton flottant
 
 - **3 modes de travail** (Paramètres → carte *Mode de travail*, ou menu du bouton rose flottant) :
