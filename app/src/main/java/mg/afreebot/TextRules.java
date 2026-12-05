@@ -101,6 +101,22 @@ final class TextRules {
         return false;
     }
 
+    /** Message d'erreur d'AFree a l'envoi d'un commentaire (ex. "Unable to post comment / Please try again in a moment."). */
+    static boolean isPostErrorDialog(java.util.List<String> texts) {
+        for (String t : texts) {
+            if (t.contains("unable to post") || t.contains("try again in a moment")
+                    || t.contains("impossible de publier") || t.contains("impossible d'envoyer le commentaire")
+                    || t.contains("r\u00e9essayez dans un instant") || t.contains("reessayez dans un instant")
+                    || t.contains("r\u00e9essayer dans un instant") || t.contains("reessayer dans un instant")) return true;
+        }
+        return false;
+    }
+
+    /** Bouton "Suivre" encore a toucher : orange plein (>= 30 % d'orange dans le bouton) ; gris / blanc = deja suivi. */
+    static boolean isFollowButtonOrange(int orangePixels, int area) {
+        return area > 0 && orangePixels >= 0 && (float) orangePixels / area >= 0.30f;
+    }
+
     /** Vrai si l'ecran est un profil d'utilisateur (et non le fil des Shorts). */
     static boolean isProfileScreen(java.util.List<String> texts) {
         boolean abonnes = false, abonnements = false, followers = false, following = false;

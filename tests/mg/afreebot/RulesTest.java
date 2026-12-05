@@ -130,6 +130,17 @@ public class RulesTest {
             check("trop peu d'orange : ignore", tiny[0] == 0);
         }
 
+        // ---- erreur d'envoi du commentaire + couleur du bouton Suivre ----
+        check("Unable to post comment", TextRules.isPostErrorDialog(Arrays.asList("unable to post comment", "please try again in a moment.", "ok")));
+        check("Please try again in a moment seul", TextRules.isPostErrorDialog(Arrays.asList("please try again in a moment.")));
+        check("erreur j'aime n'est pas erreur commentaire", !TextRules.isPostErrorDialog(Arrays.asList("unable to like the video", "please try again later.")));
+        check("feuille de commentaires normale : pas d'erreur", !TextRules.isPostErrorDialog(Arrays.asList("commentaires", "write a comment")));
+        check("erreur commentaire n'est pas erreur j'aime", !TextRules.isLikeErrorDialog(Arrays.asList("unable to post comment", "please try again in a moment.")));
+        check("Suivre orange plein (77 %) : a toucher", TextRules.isFollowButtonOrange(5644, 7316));
+        check("Suivre gris (0 %) : deja suivi", !TextRules.isFollowButtonOrange(0, 7316));
+        check("Suivre : contour orange seul (5 %) : deja suivi", !TextRules.isFollowButtonOrange(360, 7316));
+        check("Suivre : zone vide", !TextRules.isFollowButtonOrange(10, 0));
+
         // ---- signature de video : jamais sur un pseudo seul ----
         check("pseudo + 'Video sans titre' => pas d'empreinte", TextRules.videoSignature(Arrays.asList("@user_b23c618ebd7e632b6c17", "vid\u00e9o sans titre")) == 0L);
         check("pseudo seul => pas d'empreinte", TextRules.videoSignature(Arrays.asList("@user_b23c618ebd7e632b6c17")) == 0L);

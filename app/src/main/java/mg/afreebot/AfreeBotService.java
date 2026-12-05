@@ -124,6 +124,14 @@ public class AfreeBotService extends AccessibilityService {
     private boolean sendChecked;
     private int sendStage;               // envoi : 0 chercher le bouton orange, 1 attente, 2 verifier, 3 envoi classique, 4 attente verif.
     private boolean pasteTried;
+    private int postErrors;             // erreurs "Unable to post comment" pour ce commentaire
+    private long settleUntil;            // envoi : delai d'attente avant de compter le commentaire
+    private int followStage;             // suivre : 0 chercher le bouton, 1 lire sa couleur
+    private boolean followNoProbe;       // suivre : capture indisponible pour ce profil
+    private int followTaps;
+    private int followArea;
+    private int probeX, probeY, probeRetried;
+    private long probeRetryAt;   // j'aime : relecture de la couleur du coeur
     private boolean sawOrange;           // un bouton orange "envoyer" a ete vu avant l'appui (sinon "plus d'orange" ne prouve rien)
     private int sendTaps;
     private int verifyRounds;
@@ -743,6 +751,9 @@ public class AfreeBotService extends AccessibilityService {
         Targets t = findTargets(root);
         int[] p = heartPoint(t);
         releaseTargets(t);
+        probeX = p[0];
+        probeY = p[1];
+        probeRetried = 0;
         return launchProbe(p[0], p[1], sig);
     }
 
@@ -793,6 +804,11 @@ public class AfreeBotService extends AccessibilityService {
 
     private long stepProbe(AccessibilityNodeInfo root) {
         long now = SystemClock.uptimeMillis();
+        if (probeState == 3) {             // relecture differee (les captures d'ecran sont espacees par Android)
+            if (now < probeRetryAt) return 100;
+            if (launchProbe(probeX, probeY, probeSig)) return 150;
+            probeState = 0;
+        }
         if (probeState == 1) {
             if (now - probeStartedAt < 2000) return 100;
             probeToken++;                  // une reponse tardive sera ignoree
@@ -807,6 +823,14 @@ public class AfreeBotService extends AccessibilityService {
                 ratio = -1f;
             } else if (ratio < 0f) {
                 registerShotFailure("illisible");
+                if (probeRetried < 1 && canProbe()) {
+                    // couleur du coeur illisible : on relit une fois plutot que d'appuyer a l'aveugle
+                    // (un appui sur une video deja aimee retire le j'aime)
+                    probeRetried++;
+                    probeState = 3;
+                    probeRetryAt = SystemClock.uptimeMillis() + 650;
+                    return 700;
+                }
             } else {
                 shotFails = 0;
             }
@@ -1242,6 +1266,7 @@ public class AfreeBotService extends AccessibilityService {
         closeTries = 0;
         sendChecked = false;
         sendStage = 0;
+        postErrors = 0;
         pasteTried = false;
         sawOrange = false;
         sendTaps = 0;
@@ -1477,11 +1502,14 @@ public class AfreeBotService extends AccessibilityService {
     }
 
     private boolean launchBlob(int[] r, Screen scr) {
+        return launchBlob(r, Math.max(120, Math.round(scr.w * 0.012f * scr.w * 0.012f)));
+    }
+
+    private boolean launchBlob(int[] r, int minCount) {
         final int token = ++blobToken;
         blobState = 1;
         blobStartedAt = SystemClock.uptimeMillis();
         lastShotAt = blobStartedAt;
-        int minCount = Math.max(120, Math.round(scr.w * 0.012f * scr.w * 0.012f));
         try {
             ScreenProbe.orangeBlobIn(this, r[0], r[1], r[2], r[3], minCount, new ScreenProbe.BlobCallback() {
                 @Override public void done(int count, int cx, int cy) {
@@ -1562,6 +1590,14 @@ public class AfreeBotService extends AccessibilityService {
                     if (sendStage == 1) return afterBlobBeforeTap(count, in);
                     return afterBlobVerify(count);
                 }
+                case 5: {       // plus d'orange : on attend un instant qu'une erreur eventuelle apparaisse
+                    if (SystemClock.uptimeMillis() < settleUntil) return 300;
+                    sendChecked = true;
+                    closeTries = 0;
+                    commentSent();
+                    phase = PH_C_CLOSE;
+                    return 400;
+                }
                 case 2: {       // verifier apres l'appui
                     if (!canProbe()) return finishSendLegacy();
                     long wait = shotWait();
@@ -1618,11 +1654,9 @@ public class AfreeBotService extends AccessibilityService {
     private long afterBlobVerify(int count) {
         if (count == 0) {          // plus d'orange : le champ est vide, le commentaire est parti
             if (!sawOrange) return finishSendLegacy();    // jamais vu d'orange : l'absence ne prouve rien
-            sendChecked = true;
-            closeTries = 0;
-            commentSent();
-            phase = PH_C_CLOSE;
-            return 500;
+            settleUntil = SystemClock.uptimeMillis() + 1700;   // AFree peut afficher « Unable to post comment » apres coup
+            sendStage = 5;
+            return 400;
         }
         verifyRounds++;
         if (verifyRounds < 3) {    // l'envoi peut prendre un instant : on revérifie avant de rappuyer
@@ -1776,6 +1810,11 @@ public class AfreeBotService extends AccessibilityService {
         flowTicks = 0;
         flowTries = 0;
         followClicked = false;
+        followStage = 0;
+        followNoProbe = false;
+        followTaps = 0;
+        blobToken++;
+        blobState = 0;
         backTries = 0;
         int[] sc = screen();
         boolean ok = false;
@@ -1798,52 +1837,144 @@ public class AfreeBotService extends AccessibilityService {
         return 1500;
     }
 
+    /**
+     * Profil ouvert. Le bouton Suivre ORANGE = pas encore suivi (on le touche) ; GRIS / BLANC = deja suivi
+     * (on ne touche rien). Le libelle reste « Follow » dans les deux cas : seule la couleur compte, lue par
+     * capture d'ecran. Le bouton peut arriver tard : on l'attend (une dizaine de secondes). Apres l'appui on
+     * verifie qu'il n'est plus orange, puis retour immediat a la video.
+     */
     private long stepFollowClick(AccessibilityNodeInfo root, Screen scr) {
         flowTicks++;
         if (!TextRules.isProfileScreen(scr.texts)) {
-            if (flowTicks > 6) {
+            if (flowTicks > 8) {
                 log("Le profil ne s'est pas ouvert : suivi abandonné");
                 phase = PH_LIKE;
                 return 300;
             }
             return 700;
         }
+        if (flowTicks > 45) {
+            log("Suivi trop long : abandon, retour à la vidéo");
+            return followFinish(false, false);
+        }
+        if (followStage == 1) return followRead(root);
+        return followLookup(root, scr);
+    }
+
+    /** Etape 0 : trouver le bouton Suivre (il peut apparaitre tard), puis lancer la lecture de sa couleur. */
+    private long followLookup(AccessibilityNodeInfo root, Screen scr) {
         Found fb = find(root, followMatcher(scr.h));
-        if (!followClicked) {
-            if (fb == null && flowTries < 2) {
-                flowTries++;        // le bouton peut arriver apres le reste du profil
+        if (fb == null) {
+            if (followClicked) {            // le bouton a change de libelle apres l'appui : suivi fait
+                log("Le bouton Suivre a changé après l'appui : suivi confirmé");
+                return followFinish(true, true);
+            }
+            if (flowTries < 12) {
+                flowTries++;                // le bouton arrive parfois apres le reste du profil
                 return 800;
             }
-            if (fb == null) {
-                log("Pas de bouton Suivre sur ce profil (déjà suivi ?) : on passe");
-                if (handleKey != 0L) prefs.markFollowed(handleKey);
-                if (outcome != 1) outcome = 2;
-                scrollLeft = 0;       // on revient tout de suite a la video
-                phase = PH_F_SCROLL;
-                return 400;
-            }
-            boolean ok = click(fb);
-            release(fb);
-            followClicked = true;
-            flowTries = 0;
-            log("Bouton Suivre touché (" + (ok ? "ok" : "échec") + ")");
-            return 1200;
+            log("Pas de bouton Suivre sur ce profil : on revient à la vidéo");
+            return followFinish(false, false);
         }
-        if (fb != null) {
+        if (followNoProbe || !canProbe()) {
+            // Sans capture d'ecran : un seul appui, sans verification de couleur
+            if (!followClicked) {
+                boolean ok = click(fb);
+                release(fb);
+                followClicked = true;
+                log("Bouton Suivre touché sans vérification de couleur (" + (ok ? "ok" : "échec") + ")");
+                return 1400;
+            }
             release(fb);
-            flowTries++;
-            if (flowTries < 2) return 800;
-            log("Le bouton Suivre est toujours là : suivi non confirmé");
-        } else {
+            return followFinish(true, true);
+        }
+        long wait = shotWait();
+        if (wait > 0) {
+            release(fb);
+            return wait + 20;
+        }
+        Rect b = fb.bounds;
+        int dx = Math.round(b.width() * 0.2f);
+        int dy = Math.round(b.height() * 0.22f);
+        int[] r = {b.left + dx, b.top + dy, b.right - dx, b.bottom - dy};
+        release(fb);
+        followArea = Math.max(1, (r[2] - r[0]) * (r[3] - r[1]));
+        if (!launchBlob(r, 1)) {
+            followNoProbe = true;
+            return 100;
+        }
+        followStage = 1;
+        return 150;
+    }
+
+    /** Etape 1 : lire la couleur du bouton Suivre et decider. */
+    private long followRead(AccessibilityNodeInfo root) {
+        if (blobState == 1) {
+            if (SystemClock.uptimeMillis() - blobStartedAt < 2000) return 100;
+            blobToken++;
+            blobState = 0;
+            registerShotFailure("sans réponse (suivre)");
+            followNoProbe = true;
+            followStage = 0;
+            return 100;
+        }
+        if (blobState != 2) {
+            followStage = 0;
+            return 100;
+        }
+        blobState = 0;
+        int count = blobCount;
+        if (count < 0) {
+            registerShotFailure("illisible (suivre)");
+            followNoProbe = true;
+            followStage = 0;
+            return 100;
+        }
+        shotFails = 0;
+        boolean orange = TextRules.isFollowButtonOrange(count, followArea);
+        followStage = 0;
+        if (!followClicked) {
+            if (!orange) {
+                log("Bouton Suivre pas orange : compte déjà suivi, on ne touche pas");
+                return followFinish(false, true);
+            }
+            return followPress(root, "orange : appui");
+        }
+        if (!orange) {
+            log("Bouton Suivre devenu gris : suivi confirmé");
+            return followFinish(true, true);
+        }
+        if (followTaps < 2) return followPress(root, "toujours orange : nouvel appui");
+        log("Le bouton Suivre reste orange : suivi non confirmé");
+        return followFinish(false, false);
+    }
+
+    private long followPress(AccessibilityNodeInfo root, String why) {
+        int[] sc = screen();
+        Found fb = find(root, followMatcher(sc[1]));
+        if (fb == null) return 300;          // il a disparu entre-temps : on relit l'ecran
+        boolean ok = click(fb);
+        release(fb);
+        followClicked = true;
+        followTaps++;
+        log("Bouton Suivre " + why + " (" + (ok ? "ok" : "échec") + ")");
+        return 1400;
+    }
+
+    /** Fin de la tache suivre : confirmed = compter un suivi ; known = le compte est bien suivi (a memoriser). */
+    private long followFinish(boolean confirmed, boolean known) {
+        if (confirmed) {
             sessionFollows++;
             prefs.addFollows(1);
-            if (handleKey != 0L) prefs.markFollowed(handleKey);
             outcome = 1;
             log("Suivi confirmé #" + sessionFollows + " " + videoHandle);
+        } else if (known && outcome != 1) {
+            outcome = 2;
         }
-        scrollLeft = 0;           // suivi fait ou constate : retour immediat (fleche en haut) vers la video
+        if (known && handleKey != 0L) prefs.markFollowed(handleKey);
+        scrollLeft = 0;           // retour immediat (fleche en haut) vers la video
         phase = PH_F_SCROLL;
-        return 600;
+        return 400;
     }
 
     private long stepFollowScroll() {
@@ -2178,6 +2309,33 @@ public class AfreeBotService extends AccessibilityService {
             }
             log("Message d'erreur fermé (" + (ok ? "ok" : "échec") + ")");
             return 900;
+        }
+        // 1a) "Unable to post comment" : OK, puis un 2e essai d'envoi ; au 2e echec le commentaire est abandonne (non compte)
+        if (TextRules.isPostErrorDialog(sc.texts)) {
+            boolean ok = false;
+            if (sc.okNode != null) {
+                try {
+                    ok = sc.okNode.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                } catch (Throwable ignored) { }
+            }
+            if (!ok && sc.okBounds != null) ok = tap(sc.okBounds.centerX(), sc.okBounds.centerY());
+            if (!ok) ok = performGlobalAction(GLOBAL_ACTION_BACK);
+            postErrors++;
+            log("AFree : commentaire refusé (« Unable to post comment »), OK touché (" + (ok ? "ok" : "échec") + ")");
+            if (phase == PH_C_SEND) {          // pas apres le comptage (phase de fermeture) : jamais de doublon
+                if (postErrors <= 1) {
+                    sendStage = 0;          // nouvel essai d'envoi un peu plus tard
+                    sendTaps = 0;
+                    verifyRounds = 0;
+                    phase = PH_C_SEND;
+                    return 2000;
+                }
+                log("Commentaire abandonné (refusé deux fois) : non compté");
+                sendChecked = true;
+                closeTries = 0;
+                phase = PH_C_CLOSE;
+            }
+            return 1000;
         }
         // 1b) Feuille de commentaires ouverte alors qu'on ne commente pas : on la ferme
         if (!inCommentFlow() && sheetOpen(sc)) {

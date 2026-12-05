@@ -59,6 +59,20 @@ compteur lu, bouton actualiser…). Collez-le pour comprendre pourquoi un télé
 
 Positions par défaut : ❤ X 91,4 % · Y 46,9 % ; ↻ X 90,7 % · Y 8,0 % (mesurées sur un écran 1080×2400).
 
+## Nouveautés 1.9.2 : suivre par la couleur, erreur de commentaire, j'aime plus sûr
+
+- **Suivre : la couleur décide.** Le libellé reste « Follow » même une fois le compte suivi : le bot lit donc la couleur du
+  bouton (capture d'écran). **Orange plein = pas encore suivi → il touche** ; **gris / blanc = déjà suivi → il ne touche
+  pas** et revient. Après l'appui il vérifie que le bouton n'est plus orange (suivi confirmé), puis revient aussitôt à la
+  vidéo (flèche en haut). Le bouton arrive parfois tard : le bot l'attend jusqu'à environ 10 s au lieu d'abandonner.
+- **« Unable to post comment / Please try again in a moment. »** : le bot touche **OK** (sinon il restait bloqué), puis
+  retente l'envoi une fois ; au 2e refus le commentaire est abandonné (non compté) et la vidéo continue. Un commentaire n'est
+  compté qu'environ 1,7 s après l'appui, si aucune erreur n'est apparue entre-temps.
+- **J'aime** : si la couleur du cœur est illisible, le bot relit une fois l'écran avant d'appuyer (évite de retirer un j'aime
+  déjà donné).
+- Pour faire les 3 tâches sur CHAQUE vidéo : cochez j'aime, suivre, commentaires et « Ordre mélangé », et **décochez
+  « Aléatoire »** (le mode aléatoire tire au hasard un sous-ensemble de tâches par vidéo).
+
 ## Nouveautés 1.9.1 : ordre équilibré, envoi du commentaire, suivi
 
 - **Attente min / max** : la valeur la plus basse acceptée est maintenant **0,1 s** (avant : 0,2 s).
