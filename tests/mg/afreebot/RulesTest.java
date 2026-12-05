@@ -141,6 +141,22 @@ public class RulesTest {
         check("Suivre : contour orange seul (5 %) : deja suivi", !TextRules.isFollowButtonOrange(360, 7316));
         check("Suivre : zone vide", !TextRules.isFollowButtonOrange(10, 0));
 
+        // ---- modes Video / Chaine : lecture des listes (textes vus sur les captures d'AFree) ----
+        check("carte video : playgame \u2022 2 likes \u2022 0 comments", TextRules.isVideoInfoLine("playgame \u2022 2 likes \u2022 0 comments"));
+        check("carte video : Larcam \u2022 33 likes \u2022 0 comments", TextRules.isVideoInfoLine("larcam \u2022 33 likes \u2022 0 comments"));
+        check("carte video : 1 like \u2022 1 comment", TextRules.isVideoInfoLine("bob \u2022 1 like \u2022 1 comment"));
+        check("detail video : '2 likes \u2022 0 comments' sans chaine est quand meme une ligne info", TextRules.isVideoInfoLine("2 likes \u2022 0 comments"));
+        check("titre n'est pas une ligne info", !TextRules.isVideoInfoLine("untitled video") && !TextRules.isVideoInfoLine("k\u00ednh c\u01b0\u1eddng l\u1ef1c"));
+        check("chaine de la carte", "playgame".equals(TextRules.infoChannel("playgame \u2022 2 likes \u2022 0 comments")));
+        check("lignes followers", TextRules.isFollowersLine("116 followers") && TextRules.isFollowersLine("2.1k followers") && TextRules.isFollowersLine("0 followers") && TextRules.isFollowersLine("1 follower"));
+        check("followers : pas un libelle seul", !TextRules.isFollowersLine("followers") && !TextRules.isFollowersLine("following") && !TextRules.isFollowersLine("catherine"));
+        check("compteurs seuls", TextRules.isCountOnly("2") && TextRules.isCountOnly("0") && TextRules.isCountOnly("1.2k") && !TextRules.isCountOnly("00:00") && !TextRules.isCountOnly("2 likes"));
+        check("page video detail", TextRules.isVideoDetail(Arrays.asList("playgame", "add a public comment", "2 likes \u2022 0 comments")));
+        check("liste videos : pas une page detail", !TextRules.isVideoDetail(Arrays.asList("shorts", "videos", "channels")));
+        check("bouton chaine : Follow", TextRules.channelFollowState("follow") == 1);
+        check("bouton chaine : Following", TextRules.channelFollowState("following") == 2);
+        check("bouton chaine : autre", TextRules.channelFollowState("2.1k") == 0 && TextRules.channelFollowState("afree official") == 0);
+
         // ---- signature de video : jamais sur un pseudo seul ----
         check("pseudo + 'Video sans titre' => pas d'empreinte", TextRules.videoSignature(Arrays.asList("@user_b23c618ebd7e632b6c17", "vid\u00e9o sans titre")) == 0L);
         check("pseudo seul => pas d'empreinte", TextRules.videoSignature(Arrays.asList("@user_b23c618ebd7e632b6c17")) == 0L);

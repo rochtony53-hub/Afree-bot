@@ -59,6 +59,22 @@ compteur lu, bouton actualiser…). Collez-le pour comprendre pourquoi un télé
 
 Positions par défaut : ❤ X 91,4 % · Y 46,9 % ; ↻ X 90,7 % · Y 8,0 % (mesurées sur un écran 1080×2400).
 
+## Nouveautés 1.9.3 : modes Vidéo et Chaîne, menu du bouton flottant
+
+- **3 modes de travail** (Paramètres → carte *Mode de travail*, ou menu du bouton rose flottant) :
+  - **Courte** : le fil des Shorts, comme avant (j'aime, suivre, commentaires).
+  - **Vidéo** : onglet *Videos*. Le bot touche une vidéo, donne le **j'aime** (cœur **blanc** = pas encore → il touche ;
+    **orange** = déjà fait → il ne touche pas), puis revient (✕ en haut à droite), fait un **petit défilement** et passe à la
+    vidéo suivante. Ce mode exige la capture d'écran (Android 11+) pour lire la couleur du cœur.
+  - **Chaîne** : onglet *Channels*. Le bot ouvre la première chaîne, touche **Follow** (« Follow » = pas encore ;
+    **« Following »** = déjà suivie → il ne touche pas), puis revient (flèche en haut à gauche), défile un peu et ouvre la
+    chaîne suivante. Le bouton Follow peut mettre ~20 s à apparaître : le bot attend jusqu'à ~35 s.
+  - Ce qui est déjà traité (avant ou pendant) est mémorisé et **jamais retouché** ; « Oublier les vidéos / comptes mémorisés »
+    remet tout à zéro. Arrêt automatique en fin de liste.
+- **Bouton rose flottant** : un appui ouvre un menu **Cacher ce bouton · Courte · Vidéo · Chaîne · Arrêt** (le mode actif est
+  coché ; « Cacher » rend le bouton invisible jusqu'au prochain démarrage ; « Arrêt » arrête la tâche).
+- **Suivre (Shorts)** : le bot attend le bouton Follow jusqu'à ~35 s (au lieu de ~10 s).
+
 ## Nouveautés 1.9.2 : suivre par la couleur, erreur de commentaire, j'aime plus sûr
 
 - **Suivre : la couleur décide.** Le libellé reste « Follow » même une fois le compte suivi : le bot lit donc la couleur du

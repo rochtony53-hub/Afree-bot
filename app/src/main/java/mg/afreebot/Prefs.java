@@ -39,6 +39,11 @@ final class Prefs {
     String lang() { return Lang.EN.equals(sp.getString("lang", Lang.FR)) ? Lang.EN : Lang.FR; }
     void setLang(String v) { sp.edit().putString("lang", Lang.EN.equals(v) ? Lang.EN : Lang.FR).apply(); }
 
+    // ---- Mode de travail : 0 = courtes videos (Shorts), 1 = onglet Videos, 2 = onglet Channels ----
+    static final int MODE_SHORTS = 0, MODE_VIDEO = 1, MODE_CHANNEL = 2;
+    int mode() { int m = sp.getInt("mode", MODE_SHORTS); return m < 0 || m > 2 ? MODE_SHORTS : m; }
+    void setMode(int m) { sp.edit().putInt("mode", m < 0 || m > 2 ? MODE_SHORTS : m).apply(); }
+
     // ---- Application cible ----
     String targetPackage() { return sp.getString("package", ""); }
     void setTargetPackage(String v) {

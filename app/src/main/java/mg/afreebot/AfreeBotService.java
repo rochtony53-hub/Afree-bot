@@ -25,6 +25,7 @@ import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -64,6 +65,9 @@ public class AfreeBotService extends AccessibilityService {
     private static final int PH_F_CLICK = 9;    // suivre : profil ouvert, bouton Suivre
     private static final int PH_F_SCROLL = 10;  // suivre : defilement du profil
     private static final int PH_F_BACK = 11;    // suivre : retour vers le fil
+    private static final int PH_L_LIST = 12;    // modes Video / Chaine : liste (onglet Videos ou Channels)
+    private static final int PH_L_ITEM = 13;    // modes Video / Chaine : page ouverte (j'aime ou suivre)
+    private static final int PH_L_BACK = 14;    // modes Video / Chaine : retour vers la liste
     static final int CAL_LIKE = 0;
     static final int CAL_REFRESH = 1;
     private static final int NO_MATCH = Integer.MIN_VALUE;
@@ -124,6 +128,16 @@ public class AfreeBotService extends AccessibilityService {
     private boolean sendChecked;
     private int sendStage;               // envoi : 0 chercher le bouton orange, 1 attente, 2 verifier, 3 envoi classique, 4 attente verif.
     private boolean pasteTried;
+    private int mode;                    // 0 = Shorts, 1 = onglet Videos, 2 = onglet Channels
+    private final java.util.HashSet<Long> skipKeys = new java.util.HashSet<>();   // elements abandonnes (session)
+    private int listWait, listTabTries, listEnd;
+    private long lastListSig;
+    private boolean scrollFirst;
+    private long curKey;
+    private String curName = "";
+    private int curX, curY, curAx, curAy;
+    private int itemTicks, itemStage, itemTaps, itemClickTick, itemOpenTries, itemArea;
+    private boolean itemClicked, itemNoProbe;
     private int postErrors;             // erreurs "Unable to post comment" pour ce commentaire
     private long settleUntil;            // envoi : delai d'attente avant de compter le commentaire
     private int followStage;             // suivre : 0 chercher le bouton, 1 lire sa couleur
@@ -178,6 +192,12 @@ public class AfreeBotService extends AccessibilityService {
     private boolean gestureBusy;
     private long gestureStartedAt;
     private View overlay;
+    private WindowManager.LayoutParams overlayLp;
+    private View menuView;
+    private boolean overlayHidden;
+    private final Runnable menuTimeout = new Runnable() {
+        @Override public void run() { hideMenu(); }
+    };
 
     private final Runnable tick = new Runnable() {
         @Override public void run() { onTick(); }
@@ -322,6 +342,9 @@ public class AfreeBotService extends AccessibilityService {
         entryLeft = prefs.entryTaps();
         entryWait = 0;
         entryClicked = 0;
+        mode = prefs.mode();
+        resetList();
+        if (mode != Prefs.MODE_SHORTS) phase = PH_L_LIST;
         profileTries = 0;
         lastLikeSig = 0L;
         probeState = 0;
@@ -366,6 +389,7 @@ public class AfreeBotService extends AccessibilityService {
         boolean was = running;
         running = false;
         if (handler != null) handler.removeCallbacks(tick);
+        hideMenu();
         hideOverlay();
         if (was) {
             status = Lang.t("Arrêté : ", "Stopped: ") + why;
@@ -514,6 +538,9 @@ public class AfreeBotService extends AccessibilityService {
                 case PH_F_CLICK: return stepFollowClick(root, scr);
                 case PH_F_SCROLL: return stepFollowScroll();
                 case PH_F_BACK: return stepFollowBack(scr);
+                case PH_L_LIST: return stepList(scr);
+                case PH_L_ITEM: return stepItem(root, scr);
+                case PH_L_BACK: return stepListBack(scr);
                 default:       return stepSwipe();
             }
         } finally {
@@ -1853,7 +1880,7 @@ public class AfreeBotService extends AccessibilityService {
             }
             return 700;
         }
-        if (flowTicks > 45) {
+        if (flowTicks > 70) {
             log("Suivi trop long : abandon, retour à la vidéo");
             return followFinish(false, false);
         }
@@ -1869,11 +1896,11 @@ public class AfreeBotService extends AccessibilityService {
                 log("Le bouton Suivre a changé après l'appui : suivi confirmé");
                 return followFinish(true, true);
             }
-            if (flowTries < 12) {
-                flowTries++;                // le bouton arrive parfois apres le reste du profil
+            if (flowTries < 38) {
+                flowTries++;                // le bouton arrive parfois apres ~20 s : on attend jusqu'a ~35 s
                 return 800;
             }
-            log("Pas de bouton Suivre sur ce profil : on revient à la vidéo");
+            log("Pas de bouton Suivre sur ce profil après 35 s : on revient à la vidéo");
             return followFinish(false, false);
         }
         if (followNoProbe || !canProbe()) {
@@ -2010,6 +2037,448 @@ public class AfreeBotService extends AccessibilityService {
         log("Retour depuis le profil (" + ((backTries % 2 == 1) ? "flèche en haut" : "retour système")
                 + ", " + (ok ? "ok" : "échec") + ")");
         return 1000;
+    }
+
+    // =====================================================================
+    //  Modes Video et Chaine : listes des onglets Videos / Channels
+    //  Video : ouvre une video -> j'aime (coeur blanc = pas encore, orange = deja) -> retour -> petit defilement.
+    //  Chaine : ouvre une chaine -> Follow (« Follow » = pas encore, « Following » = deja) -> retour -> defilement.
+    //  Ce qui est deja fait (avant ou pendant) n'est jamais retouche.
+    // =====================================================================
+
+    private static final class Cand {
+        long key;
+        String name = "";
+        int x, y, ax, ay;
+    }
+
+    private void resetList() {
+        skipKeys.clear();
+        listWait = 0;
+        listTabTries = 0;
+        listEnd = 0;
+        lastListSig = 0L;
+        scrollFirst = false;
+        backTries = 0;
+        itemTicks = 0;
+        blobToken++;
+        blobState = 0;
+    }
+
+    /** Appele depuis le menu du bouton flottant : change de mode en cours de route. */
+    static void applyMode(int m) {
+        AfreeBotService s = instance;
+        if (s != null) s.applyModeInternal(m);
+    }
+
+    private void applyModeInternal(int m) {
+        if (prefs != null) prefs.setMode(m);
+        mode = m;
+        vPending = false;
+        vStage = 0;
+        probeState = 0;
+        probeToken++;
+        planned = false;
+        tasksMask = 0;
+        resetList();
+        if (m == Prefs.MODE_SHORTS) {
+            phase = PH_ENTRY;
+            entryLeft = prefs.entryTaps();
+            entryWait = 0;
+            entryClicked = 0;
+        } else {
+            phase = PH_L_LIST;
+        }
+        log("Mode : " + modeName(m));
+        setStatus(Lang.t("Mode : ", "Mode: ") + modeName(m));
+    }
+
+    static String modeName(int m) {
+        return m == Prefs.MODE_VIDEO ? Lang.t("Vidéo", "Videos")
+                : m == Prefs.MODE_CHANNEL ? Lang.t("Chaîne", "Channels") : Lang.t("Courte (Shorts)", "Shorts");
+    }
+
+    private Item itemAbove(Screen s, Item ref, float maxDyFrac) {
+        Item best = null;
+        for (Item o : s.items) {
+            if (o == ref) continue;
+            int dy = ref.b.centerY() - o.b.centerY();
+            if (dy <= 0 || dy > s.h * maxDyFrac) continue;
+            if (Math.abs(o.b.left - ref.b.left) > s.w * 0.04f) continue;
+            if (best == null || dy < ref.b.centerY() - best.b.centerY()) best = o;
+        }
+        return best;
+    }
+
+    /** Cartes (Videos) ou lignes (Channels) visibles sur la liste, de haut en bas. */
+    private ArrayList<Cand> collectCands(Screen s) {
+        ArrayList<Cand> out = new ArrayList<>();
+        for (Item it : s.items) {
+            int cy = it.b.centerY();
+            if (mode == Prefs.MODE_VIDEO && TextRules.isVideoInfoLine(it.t)) {
+                if (cy < s.h * 0.30 || cy > s.h * 0.80) continue;
+                Item title = itemAbove(s, it, 0.05f);
+                if (title == null || title.t.length() < 2) continue;
+                Cand c = new Cand();
+                c.name = TextRules.infoChannel(it.t) + " / " + title.t;
+                c.key = TextRules.keyOf("v|" + c.name);
+                c.x = title.b.centerX();
+                c.y = title.b.centerY();
+                c.ax = s.w / 2;                                  // miniature (essai de secours)
+                c.ay = cy - Math.round(s.h * 0.165f);
+                out.add(c);
+            } else if (mode == Prefs.MODE_CHANNEL && TextRules.isFollowersLine(it.t)) {
+                if (cy < s.h * 0.10 || cy > s.h * 0.83) continue;
+                Item name = itemAbove(s, it, 0.045f);
+                if (name == null || name.t.isEmpty()) continue;
+                Cand c = new Cand();
+                c.name = name.t;
+                c.key = TextRules.keyOf("c|" + name.t);
+                c.x = name.b.centerX();
+                c.y = name.b.centerY();
+                c.ax = s.w / 2;
+                c.ay = cy;
+                out.add(c);
+            }
+        }
+        java.util.Collections.sort(out, new java.util.Comparator<Cand>() {
+            @Override public int compare(Cand a, Cand b) { return a.y - b.y; }
+        });
+        return out;
+    }
+
+    private boolean candDone(Cand c) {
+        if (skipKeys.contains(c.key)) return true;
+        return mode == Prefs.MODE_VIDEO ? prefs.hasSeen(c.key) : prefs.hasFollowed(c.key);
+    }
+
+    private boolean tapTab(Screen s) {
+        for (Item it : s.items) {
+            int cy = it.b.centerY();
+            if (cy < s.h * 0.80 || cy > s.h * 0.94) continue;
+            boolean hit = mode == Prefs.MODE_VIDEO
+                    ? (it.t.equals("videos") || it.t.equals("vidéos"))
+                    : (it.t.equals("channels") || it.t.equals("chaînes") || it.t.equals("chaines") || it.t.equals("canaux"));
+            if (hit) return tap(it.b.centerX(), cy);
+        }
+        return false;
+    }
+
+    private void scrollList() {
+        int[] sc = screen();
+        float x = sc[0] * (0.50f + rnd.nextFloat() * 0.10f);
+        float frac = 0.30f + rnd.nextFloat() * 0.05f;           // « scroll kely » : un peu moins d'une carte
+        float y0 = sc[1] * 0.70f;
+        Path p = new Path();
+        p.moveTo(x, y0);
+        p.lineTo(x, y0 - sc[1] * frac);
+        gesture(p, 450);
+    }
+
+    private long stepList(Screen scr) {
+        if (mode == Prefs.MODE_VIDEO && TextRules.isVideoDetail(scr.texts)) {   // une video est deja ouverte
+            itemInit(0L, "", 0, 0, 0, 0);
+            phase = PH_L_ITEM;
+            return 200;
+        }
+        if (mode == Prefs.MODE_CHANNEL && channelButton(scr) != null) {         // une page de chaine est deja ouverte
+            itemInit(0L, "", 0, 0, 0, 0);
+            phase = PH_L_ITEM;
+            return 200;
+        }
+        int max = prefs.maxLikes();
+        if (mode == Prefs.MODE_VIDEO && max > 0 && sessionLikes >= max) {
+            stopInternal(Lang.en ? "limit of " + max + " likes reached" : "limite de " + max + " j'aime atteinte");
+            return 1000;
+        }
+        ArrayList<Cand> cs = collectCands(scr);
+        if (cs.isEmpty()) {
+            // la liste n'est pas affichee : onglet Videos / Channels (en bas), sinon retour
+            listWait++;
+            setStatus(Lang.t("Recherche de la liste…", "Looking for the list…"));
+            if (listWait <= 2) return 700;
+            listWait = 0;
+            listTabTries++;
+            boolean ok = tapTab(scr);
+            log("Onglet " + (mode == Prefs.MODE_VIDEO ? "Videos" : "Channels") + " : " + (ok ? "touché" : "introuvable"));
+            if (!ok && listTabTries % 3 == 0) performGlobalAction(GLOBAL_ACTION_BACK);
+            if (listTabTries > 12) {
+                stopInternal(Lang.t("liste introuvable (onglet Videos / Channels)", "list not found (Videos / Channels tab)"));
+                return 1000;
+            }
+            return 1500;
+        }
+        listWait = 0;
+        listTabTries = 0;
+        if (scrollFirst) {
+            scrollFirst = false;
+            scrollList();
+            return 900 + rnd.nextInt(500);
+        }
+        Cand pick = null;
+        long sig = 17L;
+        for (Cand c : cs) {
+            sig = sig * 31L + c.key;
+            if (pick == null && !candDone(c)) pick = c;
+        }
+        if (pick == null) {
+            if (sig == lastListSig) listEnd++; else { listEnd = 0; lastListSig = sig; }
+            if (listEnd >= 3) {
+                stopInternal(Lang.t("fin de la liste : tout est déjà traité", "end of the list: everything is already done"));
+                return 1000;
+            }
+            setStatus(Lang.t("Défilement de la liste…", "Scrolling the list…"));
+            scrollList();
+            return 1000 + rnd.nextInt(600);
+        }
+        listEnd = 0;
+        lastListSig = 0L;
+        itemInit(pick.key, pick.name, pick.x, pick.y, pick.ax, pick.ay);
+        boolean ok = tap(pick.x, pick.y);
+        log("Ouverture : " + pick.name + " (" + (ok ? "ok" : "échec") + ")");
+        setStatus((mode == Prefs.MODE_VIDEO ? Lang.t("Vidéo : ", "Video: ") : Lang.t("Chaîne : ", "Channel: ")) + pick.name);
+        phase = PH_L_ITEM;
+        return 1400;
+    }
+
+    private void itemInit(long key, String name, int x, int y, int ax, int ay) {
+        curKey = key;
+        curName = name;
+        curX = x;
+        curY = y;
+        curAx = ax;
+        curAy = ay;
+        itemTicks = 0;
+        itemStage = 0;
+        itemTaps = 0;
+        itemClickTick = 0;
+        itemOpenTries = 0;
+        itemClicked = false;
+        itemNoProbe = false;
+        blobToken++;
+        blobState = 0;
+    }
+
+    private long stepItem(AccessibilityNodeInfo root, Screen scr) {
+        itemTicks++;
+        return mode == Prefs.MODE_VIDEO ? stepVideoItem(scr) : stepChannelItem(scr);
+    }
+
+    private long finishItem() {
+        phase = PH_L_BACK;
+        backTries = 0;
+        return 600;
+    }
+
+    private long giveUpItem() {
+        if (curKey != 0L) skipKeys.add(curKey);
+        return finishItem();
+    }
+
+    /** Compteur du coeur (le plus a gauche des compteurs de la rangee de boutons) sur la page d'une video. */
+    private Item likeCount(Screen s) {
+        Item best = null;
+        for (Item it : s.items) {
+            if (!TextRules.isCountOnly(it.t)) continue;
+            int cy = it.b.centerY();
+            if (cy < s.h * 0.38 || cy > s.h * 0.72) continue;
+            if (best == null || it.b.centerX() < best.b.centerX()) best = it;
+        }
+        return best;
+    }
+
+    private long stepVideoItem(Screen scr) {
+        if (!TextRules.isVideoDetail(scr.texts)) {
+            if (itemOpenTries == 0 && itemTicks == 5 && curAx > 0) {   // la carte ne s'est pas ouverte : miniature
+                itemOpenTries++;
+                tap(curAx, curAy);
+                log("La vidéo ne s'ouvre pas : on touche la miniature");
+                return 1500;
+            }
+            if (itemTicks > 12) {
+                log("La vidéo ne s'est pas ouverte : on passe");
+                return giveUpItem();
+            }
+            return 700;
+        }
+        Item num = likeCount(scr);
+        if (num == null) {
+            if (itemTicks > 16) {
+                log("Bouton j'aime introuvable sur la page : on passe");
+                return giveUpItem();
+            }
+            return 700;
+        }
+        int px = num.b.centerX() - Math.round(scr.w * 0.02f);
+        int py = num.b.centerY();
+        if (itemNoProbe || !canProbe()) {
+            // Sans la couleur du coeur on ne sait pas si la video est deja aimee : un appui la desaimerait
+            stopInternal(Lang.t("mode Vidéo : capture d'écran indisponible (Android 11 minimum)",
+                    "Videos mode: screenshot unavailable (Android 11 or later required)"));
+            return 1000;
+        }
+        if (itemStage == 1) return itemReadLike(px, py);
+        long wait = shotWait();
+        if (wait > 0) return wait + 20;
+        int[] r = {num.b.centerX() - Math.round(scr.w * 0.085f), py - Math.round(scr.h * 0.017f),
+                num.b.centerX() + Math.round(scr.w * 0.03f), py + Math.round(scr.h * 0.017f)};
+        itemArea = Math.max(1, (r[2] - r[0]) * (r[3] - r[1]));
+        if (!launchBlob(r, 1)) {
+            itemNoProbe = true;
+            return 100;
+        }
+        itemStage = 1;
+        return 150;
+    }
+
+    private long itemReadLike(int px, int py) {
+        if (blobState == 1) {
+            if (SystemClock.uptimeMillis() - blobStartedAt < 2000) return 100;
+            blobToken++;
+            blobState = 0;
+            registerShotFailure("sans réponse (j'aime vidéo)");
+            itemStage = 0;
+            return 200;
+        }
+        if (blobState != 2) {
+            itemStage = 0;
+            return 100;
+        }
+        blobState = 0;
+        int count = blobCount;
+        itemStage = 0;
+        if (count < 0) {
+            registerShotFailure("illisible (j'aime vidéo)");
+            return 300;
+        }
+        shotFails = 0;
+        boolean orange = TextRules.isFollowButtonOrange(count, itemArea);   // cœur plein orange = déjà aimé
+        if (!itemClicked) {
+            if (orange) {
+                log("Vidéo déjà aimée (orange) : on ne touche pas");
+                if (curKey != 0L) prefs.markSeen(curKey);
+                return finishItem();
+            }
+            boolean ok = tap(px, py);
+            itemClicked = true;
+            itemTaps++;
+            log("Vidéo : j'aime touché (" + (ok ? "ok" : "échec") + ")");
+            return 1300;
+        }
+        if (orange) {
+            sessionLikes++;
+            prefs.addLikes(1);
+            if (curKey != 0L) prefs.markSeen(curKey);
+            log("J'aime confirmé #" + sessionLikes + " : " + curName);
+            return finishItem();
+        }
+        if (itemTaps < 2) {
+            boolean ok = tap(px, py);
+            itemTaps++;
+            log("Le cœur n'est pas orange : nouvel appui (" + (ok ? "ok" : "échec") + ")");
+            return 1300;
+        }
+        log("J'aime non confirmé : on passe");
+        return giveUpItem();
+    }
+
+    /** Bouton Follow / Following de la page d'une chaine (en haut de l'ecran), ou null. */
+    private Item channelButton(Screen s) {
+        for (Item it : s.items) {
+            if (it.b.centerY() > s.h * 0.30) continue;
+            if (TextRules.channelFollowState(it.t) != 0) return it;
+        }
+        return null;
+    }
+
+    private long stepChannelItem(Screen scr) {
+        Item btn = channelButton(scr);
+        if (btn == null) {
+            if (itemOpenTries == 0 && itemTicks == 6 && !collectCands(scr).isEmpty()) {
+                itemOpenTries++;                 // la ligne ne s'est pas ouverte : on retouche
+                tap(curAx, curAy);
+                log("La chaîne ne s'ouvre pas : nouvel essai");
+                return 1500;
+            }
+            if (itemTicks > 42) {                // le bouton peut arriver apres ~20 s : on attend jusqu'a ~35 s
+                log("Bouton Follow introuvable (35 s) : on passe");
+                return giveUpItem();
+            }
+            return 800;
+        }
+        int st = TextRules.channelFollowState(btn.t);
+        int bx = btn.b.centerX();
+        int by = btn.b.centerY();
+        if (!itemClicked) {
+            if (st == 2) {
+                log("Chaîne déjà suivie (Following) : on ne touche pas");
+                if (curKey != 0L) prefs.markFollowed(curKey);
+                return finishItem();
+            }
+            boolean ok = tap(bx, by);
+            itemClicked = true;
+            itemTaps++;
+            itemClickTick = itemTicks;
+            log("Chaîne : Follow touché (" + (ok ? "ok" : "échec") + ")");
+            return 1500;
+        }
+        if (st == 2) {
+            sessionFollows++;
+            prefs.addFollows(1);
+            if (curKey != 0L) prefs.markFollowed(curKey);
+            log("Suivi confirmé #" + sessionFollows + " : " + curName);
+            return finishItem();
+        }
+        if (itemTicks - itemClickTick < 3) return 800;
+        if (itemTaps < 2) {
+            boolean ok = tap(bx, by);
+            itemTaps++;
+            itemClickTick = itemTicks;
+            log("Toujours « Follow » : nouvel appui (" + (ok ? "ok" : "échec") + ")");
+            return 1500;
+        }
+        log("Suivi non confirmé : on passe");
+        return giveUpItem();
+    }
+
+    /** Retour vers la liste : X en haut a droite (video) ou fleche en haut a gauche (chaine), retour systeme en secours. */
+    private long stepListBack(Screen scr) {
+        boolean detail = mode == Prefs.MODE_VIDEO && TextRules.isVideoDetail(scr.texts);
+        boolean page = mode == Prefs.MODE_CHANNEL && channelButton(scr) != null;
+        if (!detail && !page && !collectCands(scr).isEmpty()) {
+            phase = PH_L_LIST;
+            scrollFirst = true;                    // petit defilement vers l'element suivant
+            backTries = 0;
+            log("Retour à la liste");
+            return Math.min(randomDelayMs(), 8000L);
+        }
+        backTries++;
+        if (backTries > 10) {
+            stopInternal(Lang.t("retour à la liste impossible", "cannot go back to the list"));
+            return 1000;
+        }
+        boolean ok;
+        String how;
+        if (backTries % 2 == 1) {
+            if (mode == Prefs.MODE_VIDEO) {
+                ok = false;
+                if (scr.closeNode != null) {
+                    try {
+                        ok = scr.closeNode.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                    } catch (Throwable ignored) { }
+                }
+                if (!ok) ok = tap(scr.w * 0.935f, scr.h * 0.072f);
+                how = "X en haut à droite";
+            } else {
+                ok = clickBackArrow(scr);
+                how = "flèche en haut à gauche";
+            }
+        } else {
+            ok = performGlobalAction(GLOBAL_ACTION_BACK);
+            how = "retour système";
+        }
+        log("Retour vers la liste (" + how + ", " + (ok ? "ok" : "échec") + ")");
+        return 1100;
     }
 
     // =====================================================================
@@ -2542,7 +3011,7 @@ public class AfreeBotService extends AccessibilityService {
                         case MotionEvent.ACTION_UP:
                             if (!moved) {
                                 handler.post(new Runnable() {
-                                    @Override public void run() { stopInternal(Lang.t("arrêt manuel (bouton flottant)", "manual stop (floating button)")); }
+                                    @Override public void run() { toggleMenu(); }
                                 });
                             }
                             return true;
@@ -2553,15 +3022,112 @@ public class AfreeBotService extends AccessibilityService {
             });
             wm.addView(tv, lp);
             overlay = tv;
+            overlayLp = lp;
+            overlayHidden = false;
         } catch (Throwable t) {
             overlay = null;
             log("Bouton flottant indisponible : " + t.getMessage());
         }
     }
 
+    private void toggleMenu() {
+        if (menuView != null) hideMenu(); else showMenu();
+    }
+
+    private TextView menuItem(String label, boolean current, int color, View.OnClickListener l) {
+        TextView tv = new TextView(this);
+        tv.setText((current ? "\u2713  " : "     ") + label);
+        tv.setTextColor(color);
+        tv.setTextSize(16);
+        tv.setPadding(dp(16), dp(11), dp(20), dp(11));
+        tv.setOnClickListener(l);
+        return tv;
+    }
+
+    /** Menu du bouton flottant : Cacher, Courte (Shorts), Video, Chaine, Arret. */
+    private void showMenu() {
+        if (overlay == null || menuView != null) return;
+        try {
+            final WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(14));
+            bg.setColor(0xF20B1220);
+            bg.setStroke(dp(2), 0xFFFF2BD6);
+            box.setBackground(bg);
+            box.setPadding(0, dp(6), 0, dp(6));
+            final int white = 0xFFFFFFFF;
+            box.addView(menuItem(Lang.t("Cacher ce bouton", "Hide this button"), false, 0xFFB8C4E0, new View.OnClickListener() {
+                @Override public void onClick(View v) { hideMenu(); hideButtonOnly(); }
+            }));
+            box.addView(menuItem(modeName(Prefs.MODE_SHORTS), mode == Prefs.MODE_SHORTS, white, modeClick(Prefs.MODE_SHORTS)));
+            box.addView(menuItem(modeName(Prefs.MODE_VIDEO), mode == Prefs.MODE_VIDEO, white, modeClick(Prefs.MODE_VIDEO)));
+            box.addView(menuItem(modeName(Prefs.MODE_CHANNEL), mode == Prefs.MODE_CHANNEL, white, modeClick(Prefs.MODE_CHANNEL)));
+            box.addView(menuItem(Lang.t("Arrêt", "Stop"), false, 0xFFFF4D8D, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    hideMenu();
+                    stopInternal(Lang.t("arrêt manuel (bouton flottant)", "manual stop (floating button)"));
+                }
+            }));
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                    PixelFormat.TRANSLUCENT);
+            lp.gravity = Gravity.TOP | Gravity.START;
+            int[] sc = screen();
+            lp.x = (overlayLp != null ? overlayLp.x : 0) + dp(56);
+            lp.y = Math.max(dp(40), Math.min(sc[1] - dp(300), (overlayLp != null ? overlayLp.y : 0) - dp(60)));
+            wm.addView(box, lp);
+            menuView = box;
+            handler.removeCallbacks(menuTimeout);
+            handler.postDelayed(menuTimeout, 9000);
+        } catch (Throwable t) {
+            menuView = null;
+            log("Menu indisponible : " + t.getMessage());
+        }
+    }
+
+    private View.OnClickListener modeClick(final int m) {
+        return new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                hideMenu();
+                if (m != mode) applyModeInternal(m);
+            }
+        };
+    }
+
+    private void hideMenu() {
+        if (handler != null) handler.removeCallbacks(menuTimeout);
+        View m = menuView;
+        menuView = null;
+        if (m == null) return;
+        try {
+            WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+            wm.removeViewImmediate(m);
+        } catch (Throwable ignored) { }
+    }
+
+    /** « Cacher » : le bouton devient invisible et laisse passer les touches (l'ecran reste allume) ; il reparait au prochain demarrage. */
+    private void hideButtonOnly() {
+        View o = overlay;
+        if (o == null || overlayLp == null) return;
+        try {
+            WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+            o.setAlpha(0f);
+            overlayLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            wm.updateViewLayout(o, overlayLp);
+            overlayHidden = true;
+            log("Bouton flottant caché (il reparaît au prochain démarrage)");
+        } catch (Throwable ignored) { }
+    }
+
     private void hideOverlay() {
         View o = overlay;
         overlay = null;
+        overlayLp = null;
         if (o == null) return;
         try {
             WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);

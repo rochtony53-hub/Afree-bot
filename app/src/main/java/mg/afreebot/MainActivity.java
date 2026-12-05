@@ -340,6 +340,7 @@ public class MainActivity extends Activity {
         col.addView(sv, new LinearLayout.LayoutParams(MATCH, 0, 1f));
 
         root.addView(buildLanguageCard());
+        root.addView(buildModeCard());
 
         // ---- Carte : accessibilite + application ----
         LinearLayout stateCard = card();
@@ -813,6 +814,60 @@ public class MainActivity extends Activity {
         row.addView(languageButton("ENGLISH", true), languageLp(false));
         card.addView(row, new LinearLayout.LayoutParams(MATCH, WRAP));
         return card;
+    }
+
+    // ---------- Mode de travail (parametres) ----------
+
+    private View buildModeCard() {
+        LinearLayout card = card();
+        card.addView(sectionTitle(t("Mode de travail", "Work mode"), R.color.pink));
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.addView(modeButton(t("COURTE", "SHORTS"), Prefs.MODE_SHORTS), modeLp(true, false));
+        row.addView(modeButton(t("VIDÉO", "VIDEOS"), Prefs.MODE_VIDEO), modeLp(false, false));
+        row.addView(modeButton(t("CHAÎNE", "CHANNELS"), Prefs.MODE_CHANNEL), modeLp(false, true));
+        card.addView(row, new LinearLayout.LayoutParams(MATCH, WRAP));
+        TextView help = text(t("Courte : fil des Shorts (j'aime, suivre, commentaires). Vidéo : onglet Videos, ouvre chaque vidéo "
+                + "et donne le j'aime (cœur blanc = pas encore, orange = déjà fait). Chaîne : onglet Channels, ouvre chaque chaîne "
+                + "et touche Follow (« Following » = déjà suivie). Ce qui est déjà fait n'est jamais retouché. "
+                + "Le mode se change aussi avec le bouton rose flottant pendant la tâche.",
+                "Shorts: the Shorts feed (like, follow, comments). Videos: the Videos tab, opens each video "
+                + "and likes it (white heart = not yet, orange = already done). Channels: the Channels tab, opens each channel "
+                + "and taps Follow (“Following” = already followed). Anything already done is never touched again. "
+                + "You can also change the mode with the pink floating button while the task runs."),
+                12, R.color.muted, false);
+        help.setPadding(0, dp(8), 0, 0);
+        card.addView(help);
+        return card;
+    }
+
+    private LinearLayout.LayoutParams modeLp(boolean first, boolean last) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, WRAP, 1f);
+        if (!first) lp.leftMargin = dp(6);
+        if (!last) lp.rightMargin = dp(6);
+        return lp;
+    }
+
+    private Button modeButton(String label, final int m) {
+        View.OnClickListener l = new View.OnClickListener() {
+            @Override public void onClick(View v) { setWorkMode(m); }
+        };
+        Button b = (prefs.mode() == m)
+                ? primaryButton(label, R.color.pink, R.color.violet, l)
+                : outlineButton(label, R.color.pink, l);
+        b.setLayoutParams(new LinearLayout.LayoutParams(0, WRAP, 1f));
+        ((LinearLayout.LayoutParams) b.getLayoutParams()).topMargin = dp(8);
+        b.setTextSize(12);
+        return b;
+    }
+
+    private void setWorkMode(int m) {
+        if (m == prefs.mode()) return;
+        if (!saveSettings()) return;
+        prefs.setMode(m);
+        AfreeBotService.applyMode(m);
+        reopenSettings = true;
+        recreate();
     }
 
     private LinearLayout.LayoutParams languageLp(boolean first) {

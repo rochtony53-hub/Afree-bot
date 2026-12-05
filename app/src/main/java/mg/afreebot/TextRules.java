@@ -112,6 +112,57 @@ final class TextRules {
         return false;
     }
 
+    // ---- Modes Video / Chaine (onglets Videos et Channels) ----
+
+    private static final java.util.regex.Pattern VIDEO_INFO_RE = java.util.regex.Pattern.compile(
+            ".*\\d\\s*(likes?|j'aime)\\b.*\\d\\s*(comments?|commentaires?)\\b.*");
+    private static final java.util.regex.Pattern FOLLOWERS_RE = java.util.regex.Pattern.compile(
+            "^[0-9][0-9.,\\s]*[km]?\\s*(followers?|abonn\u00e9s?|abonnes?)$");
+    private static final java.util.regex.Pattern COUNT_ONLY_RE = java.util.regex.Pattern.compile(
+            "^[0-9][0-9.,]*\\s?[km]?$");
+
+    /** Ligne d'une carte de la liste Videos : "playgame \u2022 2 likes \u2022 0 comments". */
+    static boolean isVideoInfoLine(String t) {
+        return t != null && t.length() <= 120 && VIDEO_INFO_RE.matcher(t).matches();
+    }
+
+    /** Nom de la chaine dans la ligne d'une carte video (texte avant le 1er separateur). */
+    static String infoChannel(String t) {
+        if (t == null) return "";
+        int cut = t.length();
+        for (char sep : new char[]{'\u2022', '\u00b7', '|'}) {
+            int i = t.indexOf(sep);
+            if (i >= 0 && i < cut) cut = i;
+        }
+        return t.substring(0, cut).trim();
+    }
+
+    /** Ligne d'une chaine dans la liste Channels : "116 followers". */
+    static boolean isFollowersLine(String t) {
+        return t != null && t.length() <= 30 && FOLLOWERS_RE.matcher(t.trim()).matches();
+    }
+
+    /** Texte qui n'est qu'un compteur : "2", "0", "1.2k". */
+    static boolean isCountOnly(String t) {
+        return t != null && t.length() <= 8 && COUNT_ONLY_RE.matcher(t.trim()).matches();
+    }
+
+    /** Page d'une video ouverte depuis la liste (zone "Add a public comment"). */
+    static boolean isVideoDetail(java.util.List<String> texts) {
+        for (String t : texts) {
+            if (t.contains("add a public comment") || t.contains("commentaire public")) return true;
+        }
+        return false;
+    }
+
+    /** Bouton d'une page de chaine : 1 = "Follow" (pas suivie), 2 = "Following" (suivie), 0 = autre texte. */
+    static int channelFollowState(String t) {
+        if (t == null || t.isEmpty()) return 0;
+        if (isFollowLabel(t)) return 1;
+        if (isFollowedLabel(t)) return 2;
+        return 0;
+    }
+
     /** Bouton "Suivre" encore a toucher : orange plein (>= 30 % d'orange dans le bouton) ; gris / blanc = deja suivi. */
     static boolean isFollowButtonOrange(int orangePixels, int area) {
         return area > 0 && orangePixels >= 0 && (float) orangePixels / area >= 0.30f;
