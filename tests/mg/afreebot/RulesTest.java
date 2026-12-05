@@ -40,6 +40,40 @@ public class RulesTest {
         check("attente 2", TextRules.refreshWaitMs(2) == 8000L);
         check("attente 3+", TextRules.refreshWaitMs(3) == 20000L && TextRules.refreshWaitMs(50) == 20000L);
 
+        // ---- ordre des taches melange + sac de commentaires ----
+        {
+            Random r2 = new Random(7);
+            boolean seen[] = new boolean[6];
+            boolean allOk = true;
+            for (int i = 0; i < 300; i++) {
+                int[] o = TextRules.orderTasks(7, true, r2);
+                int sum = 0; for (int b : o) sum |= b;
+                if (o.length != 3 || sum != 7) allOk = false;
+                seen[(o[0] == 1 ? 0 : o[0] == 4 ? 2 : 4) + (o[1] > o[2] ? 1 : 0)] = true;
+            }
+            check("ordre melange : 3 taches, toujours completes", allOk);
+            int distinct = 0; for (boolean b : seen) if (b) distinct++;
+            check("ordre melange : plusieurs ordres differents", distinct >= 5);
+            int[] fixed = TextRules.orderTasks(7, false, r2);
+            check("sans melange : j'aime, commentaire, suivre", fixed[0] == 1 && fixed[1] == 4 && fixed[2] == 2);
+            check("une seule tache", TextRules.orderTasks(2, true, r2).length == 1);
+            int[] ord = {4, 1, 2};
+            check("prochaine tache suit l'ordre", TextRules.nextTask(ord, 7) == 4 && TextRules.nextTask(ord, 3) == 1 && TextRules.nextTask(ord, 2) == 2 && TextRules.nextTask(ord, 0) == 0);
+            List<String> pool = Arrays.asList("a", "b", "c", "d", "e", "f", "g", "h", "i", "j");
+            boolean bagOk = true;
+            String last = "";
+            Set<String> used = new HashSet<>();
+            for (int k = 0; k < 50; k++) {
+                List<String> bag = TextRules.refillBag(pool, r2, last);
+                if (bag.size() != 10 || new HashSet<>(bag).size() != 10) bagOk = false;
+                if (bag.get(0).equals(last)) bagOk = false;
+                last = bag.get(bag.size() - 1);
+                used.addAll(bag);
+            }
+            check("sac : chaque modele une fois par tour, pas de repetition au raccord", bagOk && used.size() == 10);
+            check("sac d'un seul modele", TextRules.refillBag(Arrays.asList("x"), r2, "x").size() == 1);
+        }
+
         // ---- signature de video : jamais sur un pseudo seul ----
         check("pseudo + 'Video sans titre' => pas d'empreinte", TextRules.videoSignature(Arrays.asList("@user_b23c618ebd7e632b6c17", "vid\u00e9o sans titre")) == 0L);
         check("pseudo seul => pas d'empreinte", TextRules.videoSignature(Arrays.asList("@user_b23c618ebd7e632b6c17")) == 0L);
@@ -85,8 +119,13 @@ public class RulesTest {
         check("5% -> 30% (+25 pts) = aime", TextRules.ratioOutcome(0.05f, 0.30f) == TextRules.OUT_LIKED);
         check("2% -> 3% = sans effet", TextRules.ratioOutcome(0.02f, 0.03f) == TextRules.OUT_NO_EFFECT);
         check("10% -> 10% = sans effet", TextRules.ratioOutcome(0.10f, 0.10f) == TextRules.OUT_NO_EFFECT);
-        check("5% -> 20% = incertain", TextRules.ratioOutcome(0.05f, 0.20f) == TextRules.OUT_UNKNOWN);
-        check("couleur illisible = inconnu", TextRules.ratioOutcome(-1f, 0.5f) == TextRules.OUT_UNKNOWN && TextRules.ratioOutcome(0.1f, -1f) == TextRules.OUT_UNKNOWN);
+        check("5% -> 20% (+15 pts) = aime (coeur seul orange)", TextRules.ratioOutcome(0.05f, 0.20f) == TextRules.OUT_LIKED);
+        check("60% -> 3% = j'aime retire", TextRules.ratioOutcome(0.60f, 0.03f) == TextRules.OUT_UNLIKED);
+        check("20% -> 2% = j'aime retire (coeur seul orange)", TextRules.ratioOutcome(0.20f, 0.02f) == TextRules.OUT_UNLIKED);
+        check("5% -> 9% = incertain", TextRules.ratioOutcome(0.05f, 0.09f) == TextRules.OUT_UNKNOWN);
+        check("avant inconnu, apres orange = aime", TextRules.ratioOutcome(-1f, 0.5f, 0.15f) == TextRules.OUT_LIKED);
+        check("avant inconnu, apres pale = inconnu (jamais conclure)", TextRules.ratioOutcome(-1f, 0.02f, 0.15f) == TextRules.OUT_UNKNOWN);
+        check("apres illisible = inconnu", TextRules.ratioOutcome(0.1f, -1f) == TextRules.OUT_UNKNOWN && TextRules.ratioOutcome(-1f, -1f) == TextRules.OUT_UNKNOWN);
         check("fusion : un seul connu", TextRules.mergeOutcome(TextRules.OUT_UNKNOWN, TextRules.OUT_LIKED) == TextRules.OUT_LIKED);
         check("fusion : accord", TextRules.mergeOutcome(TextRules.OUT_NO_EFFECT, TextRules.OUT_NO_EFFECT) == TextRules.OUT_NO_EFFECT);
         check("fusion : contradiction = inconnu", TextRules.mergeOutcome(TextRules.OUT_LIKED, TextRules.OUT_NO_EFFECT) == TextRules.OUT_UNKNOWN);
@@ -132,6 +171,135 @@ public class RulesTest {
         for (int i = 0; i < 12; i++) { int s = w.choose(noNode); seen.add(s); w.report(s, TextRules.OUT_NO_EFFECT); }
         check("toutes les methodes possibles sont essayees", seen.containsAll(Arrays.asList(LikeLearner.LEGACY, LikeLearner.STRUCT_TAP, LikeLearner.COORD_LONG)));
         check("jamais une methode inapplicable", !seen.contains(LikeLearner.CALIB) && !seen.contains(LikeLearner.NODE_TAP));
+
+
+        // ---- seuil "deja aime" adaptatif et couleur ambigue ----
+        check("seuil par defaut", TextRules.likedThreshold(0f) == TextRules.RATIO_LIKED);
+        check("seuil : coeur seul orange (19%) -> 9,5%", Math.abs(TextRules.likedThreshold(0.19f) - 0.095f) < 0.001f);
+        check("seuil : cercle orange (62%) -> 31%", Math.abs(TextRules.likedThreshold(0.62f) - 0.31f) < 0.001f);
+        check("seuil : plafonne a 35%", TextRules.likedThreshold(0.95f) == 0.35f);
+        check("seuil : jamais sous 8%", TextRules.likedThreshold(0.06f) >= 0.08f);
+        check("fond neutre : ratio du coeur garde", TextRules.effectiveRatio(0.60f, 0.02f) == 0.60f);
+        check("fond orange et coeur pas plus orange : ambigu", TextRules.effectiveRatio(0.40f, 0.45f) == TextRules.RATIO_AMBIGUOUS);
+        check("fond orange mais coeur nettement plus orange : garde", TextRules.effectiveRatio(0.80f, 0.35f) == 0.80f);
+        check("capture illisible", TextRules.effectiveRatio(-1f, 0.5f) == -1f);
+        int[] ring = new int[41 * 41];
+        for (int i = 0; i < ring.length; i++) ring[i] = 0xFF101010;
+        check("anneau neutre", TextRules.orangeRingRatio(ring, 41, 41, 0, 0, 20, 20, 8, 18) == 0f);
+        for (int i = 0; i < ring.length; i++) ring[i] = 0xFFFF7A01;
+        check("anneau orange", TextRules.orangeRingRatio(ring, 41, 41, 0, 0, 20, 20, 8, 18) > 0.99f);
+
+        // ---- publicite / ecran sans video : aucun clic ----
+        check("Sponsored = pub", TextRules.isAdLabel("sponsored"));
+        check("Publicite = pub", TextRules.isAdLabel(TextRules.norm("Publicit\u00e9")));
+        check("En savoir plus = pub", TextRules.isAdLabel("en savoir plus"));
+        check("legende normale n'est pas une pub", !TextRules.isAdLabel("recette de gateau au chocolat"));
+        check("texte long ignore", !TextRules.isAdLabel("ceci est un texte tres long qui parle de publicite et de plein de choses"));
+        // ecran des captures (1080x2400) : pseudo en bas a gauche, compteurs 30 et 0 a droite
+        String[] vt = {"shorts", "videos", "channels", "@curlyronde_mg", "vid\u00e9o sans titre", "30", "0"};
+        int[] vx = {180, 540, 900, 340, 180, 985, 985};
+        int[] vy = {2065, 2065, 2065, 1842, 1945, 1226, 1451};
+        check("vraie video : 2 preuves", TextRules.videoEvidence(vt, vx, vy, 1080, 2400) == 2);
+        check("pseudo seul : 1 preuve", TextRules.videoEvidence(new String[]{"@alice"}, new int[]{300}, new int[]{1800}, 1080, 2400) == 1);
+        check("un seul compteur : pas de preuve", TextRules.videoEvidence(new String[]{"12"}, new int[]{985}, new int[]{1200}, 1080, 2400) == 0);
+        String[] at = {"sponsoris\u00e9", "installer", "ouvrir"};
+        check("publicite sans bouton/compteurs : aucune preuve", TextRules.videoEvidence(at, new int[]{500, 500, 500}, new int[]{900, 1500, 1900}, 1080, 2400) == 0);
+        check("classe : video", TextRules.classifyScreen(false, false, 2, 0) == TextRules.KIND_VIDEO);
+        check("classe : bouton coeur seul suffit", TextRules.classifyScreen(false, true, 0, 0) == TextRules.KIND_VIDEO);
+        check("classe : rien = pas de video", TextRules.classifyScreen(false, false, 0, 0) == TextRules.KIND_NONE);
+        check("classe : pub prioritaire meme avec preuves", TextRules.classifyScreen(true, true, 2, 5) == TextRules.KIND_AD);
+        check("pseudo seul (publicite avec @marque) : aucun clic", TextRules.classifyScreen(false, false, 1, 0) == TextRules.KIND_NONE);
+        check("pseudo seul + 1 icone : aucun clic", TextRules.classifyScreen(false, false, 1, 1) == TextRules.KIND_NONE);
+        check("pseudo + 2 icones de colonne : video", TextRules.classifyScreen(false, false, 1, 2) == TextRules.KIND_VIDEO);
+        check("pub detectee dans la liste", TextRules.isAdScreen(Arrays.asList("sponsored", "x")) && !TextRules.isAdScreen(Arrays.asList("shorts")));
+
+        // ---- fin du fil : empreinte d'ecran ----
+        String[] f1 = {"8:31", "@a", "vid\u00e9o sans titre", "30", "0"};
+        int[] fy = {60, 1842, 1945, 1226, 1451};
+        long fa = TextRules.screenFingerprint(f1, fy, 2400);
+        check("heure de la barre d'etat ignoree", fa == TextRules.screenFingerprint(new String[]{"8:32", "@a", "vid\u00e9o sans titre", "30", "0"}, fy, 2400));
+        check("compteur different = ecran different", fa != TextRules.screenFingerprint(new String[]{"8:31", "@a", "vid\u00e9o sans titre", "31", "0"}, fy, 2400));
+        check("ecran vide = 0", TextRules.screenFingerprint(new String[]{"8:31"}, new int[]{60}, 2400) == 0L);
+        check("fil bloque apres 3", !TextRules.feedStuck(2) && TextRules.feedStuck(3));
+
+        // ---- packages ----
+        check("Chrome = navigateur", TextRules.isBrowserPackage("com.android.chrome"));
+        check("Play Store = a quitter", TextRules.isBrowserPackage("com.android.vending"));
+        check("Firefox", TextRules.isBrowserPackage("org.mozilla.firefox"));
+        check("WhatsApp n'est pas un navigateur", !TextRules.isBrowserPackage("com.whatsapp"));
+        check("Gboard = clavier", TextRules.isImePackage("com.google.android.inputmethod.latin"));
+        check("AFree n'est pas un clavier", !TextRules.isImePackage("com.afree.app"));
+
+        // ---- taches ----
+        java.util.Random rr = new java.util.Random(7);
+        check("aucune tache cochee = j'aime", TextRules.planTasks(false, false, false, false, rr) == TextRules.T_LIKE);
+        check("tout coche sans hasard = tout", TextRules.planTasks(true, true, true, false, rr) == 7);
+        check("j'aime seul", TextRules.planTasks(true, false, false, true, rr) == TextRules.T_LIKE);
+        boolean sawAll = false, sawPartial = false, neverEmpty = true, onlyChecked = true;
+        for (int i = 0; i < 300; i++) {
+            int m = TextRules.planTasks(true, false, true, true, rr);
+            if (m == 0) neverEmpty = false;
+            if ((m & TextRules.T_FOLLOW) != 0) onlyChecked = false;
+            if (m == 5) sawAll = true; else sawPartial = true;
+        }
+        check("aleatoire : jamais vide", neverEmpty);
+        check("aleatoire : jamais une tache non cochee", onlyChecked);
+        check("aleatoire : melanges varies", sawAll && sawPartial);
+
+        // ---- commentaires ----
+        check("10 exemples standard", TextRules.DEFAULT_COMMENTS.length == 10 && TextRules.parseComments(TextRules.defaultCommentsText()).size() == 10);
+        check("lignes vides ignorees", TextRules.parseComments("a\n\n  \nb\r\nc ").size() == 3);
+        check("commentaire coupe a 200", TextRules.parseComments(new String(new char[500]).replace('\0', 'x')).get(0).length() == 200);
+        check("limite 100", TextRules.parseComments(new String(new char[300]).replace("\0", "a\n")).size() == 100);
+        java.util.List<String> pool = Arrays.asList("un", "deux", "trois");
+        boolean noRepeat = true;
+        String last = "";
+        for (int i = 0; i < 200; i++) { String c = TextRules.pickComment(pool, rr, last); if (c.equals(last)) noRepeat = false; last = c; }
+        check("jamais deux fois le meme d'affilee", noRepeat);
+        check("un seul commentaire possible", TextRules.pickComment(Arrays.asList("seul"), rr, "seul").equals("seul"));
+        check("liste vide", TextRules.pickComment(new ArrayList<String>(), rr, "").isEmpty());
+        check("feuille : champ", TextRules.isCommentSheet(Arrays.asList("write a comment...")));
+        check("feuille : vide", TextRules.isCommentSheet(Arrays.asList("be the first to leave a comment")));
+        check("feuille : fr", TextRules.isCommentSheet(Arrays.asList("\u00e9crire un commentaire...")));
+        check("fil normal : pas une feuille", !TextRules.isCommentSheet(Arrays.asList("30", "0", "@a", "vid\u00e9o sans titre")));
+        check("titre", TextRules.isCommentTitle("comments") && TextRules.isCommentTitle("commentaires") && !TextRules.isCommentTitle("0"));
+        check("envoyer", TextRules.isSendLabel("send") && TextRules.isSendLabel("envoyer") && !TextRules.isSendLabel("partager"));
+        check("fermer", TextRules.isCloseLabel("close") && TextRules.isCloseLabel("fermer") && TextRules.isCloseLabel("x") && !TextRules.isCloseLabel("comments"));
+
+        // ---- suivre : jamais "se desabonner" ----
+        check("Follow = suivre", TextRules.isFollowLabel("follow") && TextRules.isFollowLabel("suivre"));
+        check("Following n'est pas Suivre", !TextRules.isFollowLabel("following") && TextRules.isFollowedLabel("following"));
+        check("Followers n'est pas Suivre", !TextRules.isFollowLabel("followers"));
+        check("Abonnements n'est pas Suivre", !TextRules.isFollowLabel("abonnements") && !TextRules.isFollowLabel("abonn\u00e9s"));
+        check("Unfollow n'est pas Suivre", !TextRules.isFollowLabel("unfollow"));
+        check("cle de pseudo stable et non nulle", TextRules.keyOf("@a") == TextRules.keyOf("@a") && TextRules.keyOf("@a") != 0L && TextRules.keyOf("") == 0L && TextRules.keyOf("@a") != TextRules.keyOf("@b"));
+
+
+        // ---- scenarios "j'aime deja donne" : on ne doit JAMAIS laisser un j'aime retire ----
+        // 1) coeur deja orange (cercle entier, 62 %) : saute avant tout appui
+        check("S1: 62% >= seuil par defaut -> deja aime", 0.62f >= TextRules.likedThreshold(0f));
+        // 2) coeur deja orange mais seul le coeur est colore (19 %) : saute aussi
+        check("S2: 19% >= seuil par defaut -> deja aime", 0.19f >= TextRules.likedThreshold(0f));
+        // 3) coeur blanc (3 %) : pas aime, on appuie
+        check("S3: 3% < seuil -> on appuie", 0.03f < TextRules.likedThreshold(0f));
+        // 4) etat inconnu avant l'appui, la video etait deja aimee : l'appui retire le j'aime
+        int c4 = TextRules.mergeOutcome(TextRules.ratioOutcome(-1f, 0.02f, 0.15f), TextRules.likeOutcome(31, 30, -1, -1));
+        check("S4: inconnu + compteur 31 -> 30 = j'aime retire (a remettre)", c4 == TextRules.OUT_UNLIKED);
+        // 5) la couleur n'avait pas ete reconnue (coeur seul 20 %), le compteur confirme le retrait
+        int c5 = TextRules.mergeOutcome(TextRules.ratioOutcome(0.20f, 0.02f, 0.15f), TextRules.likeOutcome(31, 30, -1, -1));
+        check("S5: 20% -> 2% et compteur -1 = retire", c5 == TextRules.OUT_UNLIKED);
+        // 6) vrai nouveau j'aime
+        int c6 = TextRules.mergeOutcome(TextRules.ratioOutcome(0.02f, 0.60f, 0.15f), TextRules.likeOutcome(30, 31, -1, -1));
+        check("S6: vrai j'aime confirme par couleur et compteur", c6 == TextRules.OUT_LIKED);
+        // 7) preuves contradictoires : on ne conclut pas (mais on ne compte pas de faux "retire")
+        int c7 = TextRules.mergeOutcome(TextRules.ratioOutcome(0.02f, 0.60f, 0.15f), TextRules.likeOutcome(30, 29, -1, -1));
+        check("S7: contradiction = inconnu", c7 == TextRules.OUT_UNKNOWN);
+        // 8) appui sans effet (compteur et couleur inchanges)
+        int c8 = TextRules.mergeOutcome(TextRules.ratioOutcome(0.02f, 0.03f, 0.15f), TextRules.likeOutcome(30, 30, -1, -1));
+        check("S8: sans effet", c8 == TextRules.OUT_NO_EFFECT);
+        // 9) apprentissage : apres un vrai j'aime a 19 %, un coeur a 12 % est deja aime
+        float thr9 = TextRules.likedThreshold(0.19f);
+        check("S9: seuil appris < 12 % et > 5 %", thr9 < 0.12f && thr9 > 0.05f);
 
         System.out.println("Regles : " + total + " verifications, " + fails + " echec(s)");
         System.exit(fails == 0 ? 0 : 1);

@@ -13,8 +13,11 @@ import android.view.Display;
 final class ScreenProbe {
 
     interface Callback {
-        /** Part d'orange (0..1) dans le disque, ou -1 si la capture est illisible. */
-        void done(float orangeRatio);
+        /**
+         * center = part d'orange (0..1) dans le disque du coeur, ou -1 si la capture est illisible ;
+         * ring = part d'orange dans l'anneau autour du bouton (fond de la video), ou -1.
+         */
+        void done(float center, float ring);
     }
 
     private ScreenProbe() {}
@@ -26,6 +29,7 @@ final class ScreenProbe {
                     @Override
                     public void onSuccess(AccessibilityService.ScreenshotResult result) {
                         float ratio = -1f;
+                        float ring = -1f;
                         HardwareBuffer hb = null;
                         try {
                             hb = result.getHardwareBuffer();
@@ -34,33 +38,37 @@ final class ScreenProbe {
                                 Bitmap sw = hw.copy(Bitmap.Config.ARGB_8888, false);
                                 hw.recycle();
                                 if (sw != null) {
-                                    int x0 = Math.max(0, cx - rad);
-                                    int y0 = Math.max(0, cy - rad);
-                                    int x1 = Math.min(sw.getWidth(), cx + rad + 1);
-                                    int y1 = Math.min(sw.getHeight(), cy + rad + 1);
+                                    int rad2 = rad * 2;
+                                    int x0 = Math.max(0, cx - rad2);
+                                    int y0 = Math.max(0, cy - rad2);
+                                    int x1 = Math.min(sw.getWidth(), cx + rad2 + 1);
+                                    int y1 = Math.min(sw.getHeight(), cy + rad2 + 1);
                                     int w = x1 - x0;
                                     int h = y1 - y0;
                                     if (w > 0 && h > 0) {
                                         int[] px = new int[w * h];
                                         sw.getPixels(px, 0, w, x0, y0, w, h);
                                         ratio = TextRules.orangeRatio(px, w, h, x0, y0, cx, cy, rad);
+                                        ring = TextRules.orangeRingRatio(px, w, h, x0, y0, cx, cy,
+                                                Math.round(rad * 1.5f), rad2);
                                     }
                                     sw.recycle();
                                 }
                             }
                         } catch (Throwable ignored) {
                             ratio = -1f;
+                            ring = -1f;
                         } finally {
                             try {
                                 if (hb != null) hb.close();
                             } catch (Throwable ignored) { }
                         }
-                        cb.done(ratio);
+                        cb.done(ratio, ring);
                     }
 
                     @Override
                     public void onFailure(int errorCode) {
-                        cb.done(-1f);
+                        cb.done(-1f, -1f);
                     }
                 });
     }

@@ -35,6 +35,10 @@ final class Prefs {
         return Math.max(lo, Math.min(hi, v));
     }
 
+    // ---- Langue de l'interface ("fr" par defaut, ou "en") ----
+    String lang() { return Lang.EN.equals(sp.getString("lang", Lang.FR)) ? Lang.EN : Lang.FR; }
+    void setLang(String v) { sp.edit().putString("lang", Lang.EN.equals(v) ? Lang.EN : Lang.FR).apply(); }
+
     // ---- Application cible ----
     String targetPackage() { return sp.getString("package", ""); }
     void setTargetPackage(String v) {
@@ -55,43 +59,94 @@ final class Prefs {
     boolean dedupe() { return sp.getBoolean("dedupe", true); }
     void setDedupe(boolean v) { sp.edit().putBoolean("dedupe", v).apply(); }
 
-    private java.util.ArrayList<String> seenList() {
+    private java.util.ArrayList<String> listOf(String key) {
         java.util.ArrayList<String> l = new java.util.ArrayList<>();
-        String s = sp.getString("seen", "");
+        String s = sp.getString(key, "");
         if (s != null && !s.isEmpty()) {
             for (String p : s.split(",")) if (!p.isEmpty()) l.add(p);
         }
         return l;
     }
 
-    private void saveSeen(java.util.ArrayList<String> l) {
+    private void saveList(String key, java.util.ArrayList<String> l) {
         while (l.size() > 400) l.remove(0);
         StringBuilder b = new StringBuilder();
         for (String p : l) {
             if (b.length() > 0) b.append(',');
             b.append(p);
         }
-        sp.edit().putString("seen", b.toString()).apply();
+        sp.edit().putString(key, b.toString()).apply();
     }
 
-    boolean hasSeen(long sig) { return seenList().contains(Long.toHexString(sig)); }
+    private boolean keyHas(String key, long k) { return listOf(key).contains(Long.toHexString(k)); }
 
-    void markSeen(long sig) {
-        java.util.ArrayList<String> l = seenList();
-        String h = Long.toHexString(sig);
+    private void keyAdd(String key, long k) {
+        java.util.ArrayList<String> l = listOf(key);
+        String h = Long.toHexString(k);
         l.remove(h);
         l.add(h);
-        saveSeen(l);
+        saveList(key, l);
     }
 
-    void forgetSeen(long sig) {
-        java.util.ArrayList<String> l = seenList();
-        l.remove(Long.toHexString(sig));
-        saveSeen(l);
+    private void keyRemove(String key, long k) {
+        java.util.ArrayList<String> l = listOf(key);
+        l.remove(Long.toHexString(k));
+        saveList(key, l);
     }
 
-    int seenCount() { return seenList().size(); }
-    void clearSeen() { sp.edit().putString("seen", "").apply(); }
+    boolean hasSeen(long sig) { return keyHas("seen", sig); }
+    void markSeen(long sig) { keyAdd("seen", sig); }
+    void forgetSeen(long sig) { keyRemove("seen", sig); }
+    int seenCount() { return listOf("seen").size(); }
+
+    /** Videos deja commentees / comptes deja suivis (evite de recommencer quand le fil boucle). */
+    boolean hasCommented(long k) { return keyHas("commented", k); }
+    void markCommented(long k) { keyAdd("commented", k); }
+    boolean hasFollowed(long k) { return keyHas("followed", k); }
+    void markFollowed(long k) { keyAdd("followed", k); }
+
+    /** Efface toute la memoire des videos (j'aime, commentaires, suivis) : retourne le nombre d'entrees. */
+    int clearSeen() {
+        int n = listOf("seen").size() + listOf("commented").size() + listOf("followed").size();
+        sp.edit().putString("seen", "").putString("commented", "").putString("followed", "").apply();
+        return n;
+    }
+
+    // ---- Taches : j'aime / suivre / commentaires / aleatoire ----
+    boolean taskLike() { return sp.getBoolean("task_like", true); }
+    /** Ordre des taches melange video par video (defaut : oui). */
+    boolean taskShuffle() { return sp.getBoolean("task_shuffle", true); }
+    void setTaskShuffle(boolean v) { sp.edit().putBoolean("task_shuffle", v).apply(); }
+    boolean taskFollow() { return sp.getBoolean("task_follow", true); }
+    boolean taskComment() { return sp.getBoolean("task_comment", true); }
+    boolean taskRandom() { return sp.getBoolean("task_random", false); }
+
+    void saveTasks(boolean like, boolean follow, boolean comment, boolean random) {
+        sp.edit().putBoolean("task_like", like).putBoolean("task_follow", follow)
+                .putBoolean("task_comment", comment).putBoolean("task_random", random).apply();
+    }
+
+    /** Texte brut des commentaires (un par ligne). Vide = les 10 exemples standard. */
+    String commentsText() {
+        String s = sp.getString("comments_text", "");
+        return (s == null || s.trim().isEmpty()) ? TextRules.defaultCommentsText() : s;
+    }
+    void setCommentsText(String v) { sp.edit().putString("comments_text", v == null ? "" : v).apply(); }
+    java.util.ArrayList<String> comments() {
+        java.util.ArrayList<String> l = TextRules.parseComments(commentsText());
+        if (l.isEmpty()) l = TextRules.parseComments(TextRules.defaultCommentsText());
+        return l;
+    }
+
+    // ---- Couleur du coeur "aime" apprise sur ce telephone (millieme de la surface) ----
+    int likedRefPermille() { return clamp(sp.getInt("liked_ref", 0), 0, 1000); }
+    void learnLikedRef(float ratio) {
+        if (ratio < 0.05f) return;
+        int old = likedRefPermille();
+        int v = Math.round(ratio * 1000f);
+        sp.edit().putInt("liked_ref", old == 0 ? v : Math.round(old * 0.7f + v * 0.3f)).apply();
+    }
+    void clearLikedRef() { sp.edit().putInt("liked_ref", 0).apply(); }
 
     boolean fastMode() { return sp.getBoolean("fast_mode", DEF_FAST_MODE); }
     void setFastMode(boolean v) { sp.edit().putBoolean("fast_mode", v).apply(); }
@@ -122,7 +177,7 @@ final class Prefs {
         sp.edit().putInt("like_cal_x", xPermille).putInt("like_cal_y", yPermille).putInt("like_strategy", -1).apply();
     }
     void clearLikeCalibration() {
-        sp.edit().remove("like_cal_x").remove("like_cal_y").putInt("like_strategy", -1).apply();
+        sp.edit().remove("like_cal_x").remove("like_cal_y").putInt("like_strategy", -1).putInt("liked_ref", 0).apply();
     }
 
     // ---- Bouton j'aime ----
@@ -159,6 +214,10 @@ final class Prefs {
         setDedupe(true);
         clearLikeCalibration();
         saveRefresh(DEF_REFRESH_AFTER, DEF_REFRESH_X_PERMILLE, DEF_REFRESH_Y_PERMILLE);
+        saveTasks(true, true, true, false);
+        setTaskShuffle(true);
+        setCommentsText("");
+        clearLikedRef();
     }
 
     // ---- Compteurs cumules ----
@@ -166,4 +225,8 @@ final class Prefs {
     long totalSwipes() { return sp.getLong("total_swipes", 0L); }
     void addLikes(int n) { sp.edit().putLong("total_likes", Math.max(0L, totalLikes() + n)).apply(); }
     void addSwipes(int n) { sp.edit().putLong("total_swipes", totalSwipes() + n).apply(); }
+    long totalComments() { return sp.getLong("total_comments", 0L); }
+    long totalFollows() { return sp.getLong("total_follows", 0L); }
+    void addComments(int n) { sp.edit().putLong("total_comments", Math.max(0L, totalComments() + n)).apply(); }
+    void addFollows(int n) { sp.edit().putLong("total_follows", Math.max(0L, totalFollows() + n)).apply(); }
 }

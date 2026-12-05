@@ -215,19 +215,49 @@ final class TextRules {
         return OUT_UNKNOWN;
     }
 
-    /** Part d'orange du coeur a partir de laquelle on considere le j'aime donne. */
-    static final float RATIO_LIKED = 0.35f;
+    /** Seuil par defaut : part d'orange du coeur a partir de laquelle le j'aime est considere donne. */
+    static final float RATIO_LIKED = 0.15f;
+    /** Valeur speciale : couleur ambigue (fond de video orange autour du bouton) : on ne conclut pas. */
+    static final float RATIO_AMBIGUOUS = -2f;
+
+    /**
+     * Seuil "deja aime". ref = part d'orange mesuree sur un vrai j'aime confirme sur CE telephone
+     * (0 = inconnue). Se tromper vers "deja aime" est sans danger (on saute la video) ; se tromper
+     * vers "pas aime" retirerait un j'aime : le seuil reste donc bas.
+     */
+    static float likedThreshold(float ref) {
+        if (ref <= 0.05f) return RATIO_LIKED;
+        return Math.max(0.08f, Math.min(0.35f, ref * 0.5f));
+    }
+
+    /**
+     * Part d'orange retenue a partir du coeur (center) et de l'anneau autour du bouton (ring).
+     * Si le fond autour est aussi orange, la couleur du coeur ne prouve rien : RATIO_AMBIGUOUS.
+     */
+    static float effectiveRatio(float center, float ring) {
+        if (center < 0f) return -1f;
+        if (ring >= 0.30f && center - ring < 0.15f) return RATIO_AMBIGUOUS;
+        return center;
+    }
 
     /**
      * Verdict d'apres la couleur du coeur avant/apres l'appui (capture d'ecran, Android 11+).
-     * -1 = couleur illisible. Un coeur qui devient orange (ou gagne 20 points d'orange) = aime ;
-     * une couleur quasi inchangee = l'appui n'a rien fait.
+     * before < 0 = couleur d'avant inconnue (alors seul un coeur orange apres l'appui prouve un j'aime).
+     * Un coeur qui gagne >= 8 points d'orange = aime ; qui en perd >= 8 points = j'aime retire ;
+     * couleur quasi inchangee (+/- 3 points) = l'appui n'a rien fait.
      */
-    static int ratioOutcome(float before, float after) {
-        if (before < 0f || after < 0f) return OUT_UNKNOWN;
-        if (after >= RATIO_LIKED || after - before >= 0.20f) return OUT_LIKED;
-        if (after <= before + 0.05f) return OUT_NO_EFFECT;
+    static int ratioOutcome(float before, float after, float threshold) {
+        if (after < 0f) return OUT_UNKNOWN;
+        if (before < 0f) return after >= threshold ? OUT_LIKED : OUT_UNKNOWN;
+        float d = after - before;
+        if (d >= 0.08f) return OUT_LIKED;
+        if (d <= -0.08f) return OUT_UNLIKED;
+        if (Math.abs(d) <= 0.03f) return OUT_NO_EFFECT;
         return OUT_UNKNOWN;
+    }
+
+    static int ratioOutcome(float before, float after) {
+        return ratioOutcome(before, after, RATIO_LIKED);
     }
 
     /** Fusionne deux verdicts : s'ils se contredisent, on n'en tire aucune conclusion. */
@@ -260,6 +290,294 @@ final class TextRules {
             }
         }
         return total == 0 ? -1f : (float) orange / total;
+    }
+
+    /** Part de pixels orange dans l'anneau rad1 < distance <= rad2 (fond autour du bouton). */
+    static float orangeRingRatio(int[] px, int w, int h, int ox, int oy, int cx, int cy, int rad1, int rad2) {
+        int total = 0, orange = 0;
+        for (int y = cy - rad2; y <= cy + rad2; y++) {
+            for (int x = cx - rad2; x <= cx + rad2; x++) {
+                int dx = x - cx, dy = y - cy;
+                int d2 = dx * dx + dy * dy;
+                if (d2 > rad2 * rad2 || d2 <= rad1 * rad1) continue;
+                int ix = x - ox, iy = y - oy;
+                if (ix < 0 || iy < 0 || ix >= w || iy >= h) continue;
+                total++;
+                if (isOrange(px[iy * w + ix])) orange++;
+            }
+        }
+        return total == 0 ? -1f : (float) orange / total;
+    }
+
+    // =====================================================================
+    //  Ecran de video ou non (publicite, fil vide) : on ne touche RIEN hors d'une vraie video
+    // =====================================================================
+
+    static final int KIND_VIDEO = 0;      // une publication video (pseudo, compteurs, boutons)
+    static final int KIND_NONE = 1;       // rien (fil vide, chargement, fin de liste)
+    static final int KIND_AD = 2;         // publicite
+
+    private static final String[] AD_WORDS = {
+            "sponsor", "publicit", "advert", "annonce sponsoris", "learn more", "en savoir plus",
+            "install now", "installer maintenant", "shop now", "acheter maintenant", "visit site",
+            "visiter le site", "ad choices", "adchoices"
+    };
+
+    /** Un libelle court qui trahit une publicite. */
+    static boolean isAdLabel(String s) {
+        if (s == null || s.isEmpty() || s.length() > 40) return false;
+        if ("ad".equals(s) || "ads".equals(s) || "pub".equals(s)) return true;
+        for (String w : AD_WORDS) if (s.contains(w)) return true;
+        return false;
+    }
+
+    static boolean isAdScreen(java.util.List<String> texts) {
+        for (String t : texts) if (isAdLabel(t)) return true;
+        return false;
+    }
+
+    /**
+     * Preuves qu'une vraie video est affichee : pseudo "@..." en bas a gauche (1) et au moins deux
+     * compteurs empiles dans la colonne de droite (j'aime, commentaires) (2). Retourne le nombre
+     * de preuves (0 = aucune).
+     */
+    static int videoEvidence(String[] texts, int[] cx, int[] cy, int w, int h) {
+        boolean handle = false;
+        int counters = 0;
+        for (int i = 0; i < texts.length; i++) {
+            String t = texts[i];
+            if (t == null) continue;
+            if (t.startsWith("@") && t.length() >= 3 && cx[i] < w * 0.72 && cy[i] > h * 0.50 && cy[i] < h * 0.90) {
+                handle = true;
+            }
+            if (cx[i] > w * 0.78 && cy[i] > h * 0.22 && cy[i] < h * 0.85 && parseCount(t) >= 0) counters++;
+        }
+        return (handle ? 1 : 0) + (counters >= 2 ? 1 : 0);
+    }
+
+    /**
+     * Ecran lu comme video, publicite ou rien. Un pseudo "@..." SEUL ne suffit pas (une publicite peut en
+     * afficher un) : il faut le bouton j'aime, OU 2 preuves (pseudo + compteurs), OU 1 preuve accompagnee
+     * d'au moins 2 icones cliquables dans la colonne de droite (j'aime, commentaires, enregistrer...).
+     */
+    static int classifyScreen(boolean adText, boolean likeNode, int evidence, int colIcons) {
+        if (adText) return KIND_AD;
+        if (likeNode || evidence >= 2 || (evidence == 1 && colIcons >= 2)) return KIND_VIDEO;
+        return KIND_NONE;
+    }
+
+    /** Empreinte de tout l'ecran (hors barre d'etat et heure) : detecte un fil qui ne bouge plus. */
+    static long screenFingerprint(String[] texts, int[] cy, int h) {
+        long hh = 0xcbf29ce484222325L;
+        int n = 0;
+        for (int i = 0; i < texts.length; i++) {
+            String t = texts[i];
+            if (t == null || t.isEmpty() || cy[i] < h * 0.06) continue;
+            if (t.matches("^\\d{1,2}[:.]\\d{2}$")) continue;
+            n++;
+            for (int k = 0; k < t.length(); k++) {
+                hh ^= t.charAt(k);
+                hh *= 0x100000001b3L;
+            }
+            hh ^= '|';
+            hh *= 0x100000001b3L;
+        }
+        return n == 0 ? 0L : (hh == 0L ? 1L : hh);
+    }
+
+    /** Fil bloque : meme ecran apres 3 defilements d'affilee = fin de la liste, il faut actualiser. */
+    static boolean feedStuck(int sameCount) { return sameCount >= 3; }
+
+    // =====================================================================
+    //  Packages : navigateurs / clavier
+    // =====================================================================
+
+    private static final String[] BROWSER_HINTS = {
+            "chrome", "browser", "firefox", "opera", "brave", "edge", "duckduckgo", "vending",
+            "webview", "ucmobile", "vivaldi", "samsung.android.app.sbrowser", "chromium"
+    };
+
+    static boolean isBrowserPackage(String pkg) {
+        if (pkg == null) return false;
+        String p = pkg.toLowerCase(Locale.ROOT);
+        for (String h : BROWSER_HINTS) if (p.contains(h)) return true;
+        return false;
+    }
+
+    static boolean isImePackage(String pkg) {
+        if (pkg == null) return false;
+        String p = pkg.toLowerCase(Locale.ROOT);
+        return p.contains("inputmethod") || p.contains("keyboard") || p.contains("swiftkey")
+                || p.contains("gboard") || p.contains("ime");
+    }
+
+    // =====================================================================
+    //  Taches : j'aime / suivre / commentaires / aleatoire
+    // =====================================================================
+
+    static final int T_LIKE = 1;
+    static final int T_FOLLOW = 2;
+    static final int T_COMMENT = 4;
+
+    /**
+     * Taches a faire sur CETTE video. Sans mode aleatoire : toutes les taches cochees. Avec le mode
+     * aleatoire : un melange au hasard des taches cochees (au moins une). Aucune tache cochee = j'aime.
+     */
+    static int planTasks(boolean like, boolean follow, boolean comment, boolean random, java.util.Random rnd) {
+        int all = (like ? T_LIKE : 0) | (follow ? T_FOLLOW : 0) | (comment ? T_COMMENT : 0);
+        if (all == 0) return T_LIKE;
+        if (!random || Integer.bitCount(all) == 1) return all;
+        int m = 0;
+        int[] bits = {T_LIKE, T_COMMENT, T_FOLLOW};
+        for (int b : bits) if ((all & b) != 0 && rnd.nextBoolean()) m |= b;
+        if (m == 0) {
+            int[] have = new int[3];
+            int n = 0;
+            for (int b : bits) if ((all & b) != 0) have[n++] = b;
+            m = have[rnd.nextInt(n)];
+        }
+        return m;
+    }
+
+
+    /** Ordre des taches d'une video : les bits de mask, melanges au hasard si shuffle (sinon j'aime, commentaire, suivre). */
+    static int[] orderTasks(int mask, boolean shuffle, java.util.Random rnd) {
+        int[] bits = {T_LIKE, T_COMMENT, T_FOLLOW};
+        int[] out = new int[Integer.bitCount(mask & 7)];
+        int n = 0;
+        for (int b : bits) if ((mask & b) != 0) out[n++] = b;
+        if (shuffle) {
+            for (int i = out.length - 1; i > 0; i--) {
+                int j = rnd.nextInt(i + 1);
+                int t = out[i]; out[i] = out[j]; out[j] = t;
+            }
+        }
+        return out;
+    }
+
+    /** Prochaine tache a faire : premiere de l'ordre encore presente dans mask, 0 si aucune. */
+    static int nextTask(int[] order, int mask) {
+        if (order == null) return 0;
+        for (int b : order) if ((mask & b) != 0) return b;
+        return 0;
+    }
+
+    /**
+     * "Sac" de commentaires : tous les modeles sont utilises une fois (ordre au hasard) avant qu'un
+     * modele revienne ; le 1er du nouveau sac n'est jamais le dernier utilise quand il y a le choix.
+     */
+    static java.util.ArrayList<String> refillBag(java.util.List<String> pool, java.util.Random rnd, String last) {
+        java.util.ArrayList<String> bag = new java.util.ArrayList<>(pool);
+        java.util.Collections.shuffle(bag, rnd);
+        if (bag.size() > 1 && bag.get(0).equals(last)) {
+            int j = 1 + rnd.nextInt(bag.size() - 1);
+            String t = bag.get(0); bag.set(0, bag.get(j)); bag.set(j, t);
+        }
+        return bag;
+    }
+
+    static final String[] DEFAULT_COMMENTS = {
+            "Super vid\u00e9o, bravo !",
+            "J'adore, continue comme \u00e7a",
+            "Tr\u00e8s belle vid\u00e9o",
+            "Magnifique, merci pour le partage",
+            "Trop bien, j'aime beaucoup",
+            "G\u00e9nial, bon courage",
+            "Tsara be ity video ity",
+            "Mahafinaritra, misaotra be",
+            "Bravo, tiako be",
+            "Top, belle publication"
+    };
+
+    static String defaultCommentsText() {
+        StringBuilder b = new StringBuilder();
+        for (String c : DEFAULT_COMMENTS) {
+            if (b.length() > 0) b.append('\n');
+            b.append(c);
+        }
+        return b.toString();
+    }
+
+    /** Un commentaire par ligne ; lignes vides ignorees ; 100 commentaires et 200 caracteres au plus. */
+    static java.util.ArrayList<String> parseComments(String raw) {
+        java.util.ArrayList<String> out = new java.util.ArrayList<>();
+        if (raw == null) return out;
+        for (String line : raw.split("\\r?\\n")) {
+            String t = line.trim();
+            if (t.isEmpty()) continue;
+            if (t.length() > 200) t = t.substring(0, 200);
+            out.add(t);
+            if (out.size() >= 100) break;
+        }
+        return out;
+    }
+
+    /** Commentaire au hasard, different du precedent quand il y a le choix. */
+    static String pickComment(java.util.List<String> pool, java.util.Random rnd, String last) {
+        if (pool == null || pool.isEmpty()) return "";
+        if (pool.size() == 1) return pool.get(0);
+        for (int i = 0; i < 8; i++) {
+            String c = pool.get(rnd.nextInt(pool.size()));
+            if (!c.equals(last)) return c;
+        }
+        return pool.get(0).equals(last) ? pool.get(1) : pool.get(0);
+    }
+
+    // ---- Commentaires : feuille de commentaires, champ, envoi, fermeture ----
+
+    static boolean isCommentSheet(java.util.List<String> texts) {
+        for (String t : texts) {
+            if (t.contains("write a comment") || t.contains("be the first to leave a comment")
+                    || t.contains("\u00e9crire un commentaire") || t.contains("ecrire un commentaire")
+                    || t.contains("ajouter un commentaire") || t.contains("soyez le premier")
+                    || t.contains("manorata") || t.contains("add a comment")) return true;
+        }
+        return false;
+    }
+
+    static boolean isSendLabel(String s) {
+        if (s == null || s.isEmpty() || s.length() > 20) return false;
+        return s.contains("send") || s.contains("envoy") || s.contains("publier") || s.contains("poster")
+                || s.contains("post") || s.contains("submit") || s.contains("valider") || s.contains("alefa");
+    }
+
+    static boolean isCloseLabel(String s) {
+        if (s == null || s.isEmpty() || s.length() > 20) return false;
+        return s.equals("x") || s.equals("\u2715") || s.equals("\u00d7") || s.contains("close")
+                || s.contains("fermer") || s.contains("dismiss") || s.contains("annuler") || s.contains("hidio");
+    }
+
+    static boolean isCommentTitle(String s) {
+        return "comments".equals(s) || "commentaires".equals(s) || "comment".equals(s)
+                || "commentaire".equals(s) || "fanehoan-kevitra".equals(s);
+    }
+
+    // ---- Suivre ----
+
+    /** Libelle EXACT d'un bouton "suivre" (jamais "Following" / "Abonne" : ce serait se desabonner). */
+    static boolean isFollowLabel(String s) {
+        if (s == null) return false;
+        return s.equals("follow") || s.equals("suivre") || s.equals("s'abonner") || s.equals("sabonner")
+                || s.equals("+ follow") || s.equals("+ suivre") || s.equals("subscribe")
+                || s.equals("tohano");
+    }
+
+    static boolean isFollowedLabel(String s) {
+        if (s == null) return false;
+        return s.equals("following") || s.equals("unfollow") || s.equals("abonn\u00e9") || s.equals("abonne")
+                || s.equals("suivi") || s.equals("se d\u00e9sabonner") || s.equals("se desabonner")
+                || s.equals("subscribed") || s.equals("friends") || s.equals("amis");
+    }
+
+    /** Cle stable (jamais 0) d'un texte : memoire des videos commentees / comptes suivis. */
+    static long keyOf(String s) {
+        if (s == null || s.isEmpty()) return 0L;
+        long h = 0xcbf29ce484222325L;
+        for (int i = 0; i < s.length(); i++) {
+            h ^= s.charAt(i);
+            h *= 0x100000001b3L;
+        }
+        return h == 0L ? 1L : h;
     }
 
     /** Remplace les retours a la ligne et coupe : pour le dump et le journal. */

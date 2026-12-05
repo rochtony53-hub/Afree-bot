@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AfreeBot</string>
+    <string name="service_label">AfreeBot</string>
+    <string name="service_description">Lets AfreeBot read the AFree screen and, only when you turn the task on, tap Like (after checking with a small screenshot that the heart is not already orange), comment, follow an account and scroll through videos. No screenshot is saved.</string>
+</resources>

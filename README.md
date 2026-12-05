@@ -59,6 +59,80 @@ compteur lu, bouton actualiser…). Collez-le pour comprendre pourquoi un télé
 
 Positions par défaut : ❤ X 91,4 % · Y 46,9 % ; ↻ X 90,7 % · Y 8,0 % (mesurées sur un écran 1080×2400).
 
+## Nouveautés 1.9.0 : langues, WhatsApp et Telegram
+
+- **Langue FR / EN** : carte **Langue** tout en haut des **Paramètres** (⚙). Le choix est enregistré et appliqué à tout
+  l'écran, aux messages, aux boîtes de dialogue et à l'état du bot. Le journal technique reprend aussi la langue choisie.
+  Les commentaires publiés sur AFree ne changent pas (ils restent ceux de la liste modifiable).
+- **Licence : contact par WhatsApp et Telegram**, l'un sous l'autre, avec une icône (WhatsApp **+261322064574**, Telegram **@afreebotelegram**).
+  - **WhatsApp** : ouvre la discussion avec le message et le **code appareil** déjà écrits.
+  - **Telegram** : ouvre la discussion avec `@afreebotelegram` ; le message (avec le code appareil) est **copié** dans le presse-papiers, il suffit
+    de le coller (Telegram ne permet pas de pré-écrire un message par lien). Sans l'application, le lien web `t.me` s'ouvre.
+- Les icônes sont génériques (`res/drawable/ic_contact_chat.xml`, `ic_contact_send.xml`) : remplacez ces deux fichiers par
+  les icônes officielles de WhatsApp / Telegram si vous le souhaitez : supprimez le `.xml` et ajoutez un PNG du même nom
+  (`ic_contact_chat.png`, `ic_contact_send.png`) ; un PNG garde ses couleurs d'origine.
+- Description du service d'accessibilité aussi en anglais (`values-en`, selon la langue du système Android).
+
+## Nouveautés 1.8.0 : interface gamer
+
+- **Nouvelle icône** (robot bleu au cœur rouge) : lanceur Android (adaptative, ronde, thématique) et logo de l'accueil.
+- **Accueil épuré** : robot, **gros bouton power** façon application VPN (bleu au repos, vert avec ondes quand la tâche
+  tourne), statistiques, et la **licence (jeton)**. Rien d'autre.
+- **Bouton flottant ⚙ en bas à gauche** : ouvre le panneau **Paramètres** (accessibilité, application AFree, tâches,
+  commentaires, outils, réglages, journal). Retour ou ‹ = fermer et enregistrer.
+- Style gamer (type Opera GX) : fond sombre, néons bleu / rouge, coins coupés en diagonale, police condensée en majuscules.
+
+## Nouveautés 1.7.2
+
+- **Mode par défaut = tout ensemble** : j'aime + commentaire + suivre sur chaque vidéo, dans un **ordre différent à chaque
+  vidéo** (case « Ordre mélangé », cochée par défaut). On peut cocher une seule tâche pour ne faire que celle-là.
+- **Commentaires tournants** : les 10 modèles sont tous utilisés (ordre au hasard) avant qu'un modèle revienne.
+
+## Nouveautés 1.7.1
+
+- **Publicité / écran sans publication : aucun clic, plus strict** : un pseudo `@...` seul ne suffit plus pour croire à une
+  vidéo (une publicité peut en afficher un). Il faut le bouton ❤, ou pseudo + compteurs, ou pseudo + au moins 2 icônes
+  cliquables dans la colonne de droite.
+- **Compteur de j'aime exact** : un j'aime sans aucune preuve (couleur, compteur et état illisibles) n'est plus compté dans
+  « confirmés » ; il apparaît à part : « (+N non vérifié(s)) ».
+- **Suivre** : le bot attend que le bouton Suivre soit chargé avant de conclure « déjà suivi ».
+
+## Nouveautés 1.7.0
+
+### J'aime : plus jamais de j'aime retiré
+- **Vérification à chaque appui** (couleur du ❤ avant/après, état du bouton, compteur). Si l'appui a *retiré* un j'aime
+  déjà donné, le bot **le remet aussitôt** et compte la vidéo comme « déjà aimée » (pas comme un j'aime).
+- Seuil « déjà aimé » **appris sur ce téléphone** (couleur d'un vrai j'aime confirmé) et protégé contre les vidéos à fond
+  orange (la couleur autour du bouton est comparée à celle du ❤).
+- **Compteur exact** : un j'aime n'est compté qu'après vérification (jamais avant). Un j'aime refusé par AFree, sans effet
+  ou retiré n'est pas compté. Le journal montre la preuve : `couleur 3% → 62%, compteur 30 → 31`.
+
+### Actualisation
+- Quand tout est déjà traité (N vidéos d'affilée, 10 par défaut), **ou** quand le défilement ne change plus l'écran
+  (fin de la liste), **ou** après 4 écrans sans vidéo : le bot appuie sur le bouton **↻ actualiser** (attente 2,5 s → 8 s → 20 s).
+
+### Publicités / écrans sans vidéo : aucun clic
+- Le bot ne clique que s'il voit une **vraie publication** : pseudo `@...` en bas à gauche, compteurs (j'aime,
+  commentaires) à droite, ou bouton ❤. Sinon (publicité, fil vide) : **aucun clic**, il défile.
+- Si une publicité ouvre quand même une autre application (navigateur, Play Store…) juste après un appui, le bot revient
+  tout seul : retour système ×3, puis relance d'AFree. Les défilements ne sont jamais considérés comme des appuis.
+
+### Tâches (carte « Tâches du bot »)
+Cochez **J'aime**, **Suivre**, **Commentaires**, et/ou **Aléatoire** :
+- Tout ce qui est coché s'enchaîne sur chaque vidéo : **j'aime → commentaire → fermer les commentaires → profil de
+  l'auteur → Suivre → défilement du profil → retour → vidéo suivante**.
+- **Aléatoire** : chaque vidéo reçoit un mélange au hasard (au moins une tâche) des tâches cochées.
+- **Commentaires** : une zone de texte contient **10 exemples standard** (un par ligne, modifiables). Le bot en choisit
+  un au hasard (jamais deux fois le même d'affilée), l'écrit dans le champ d'AFree, envoie, puis ferme. Boutons
+  « Coller des commentaires » (presse-papiers) et « Remettre les 10 exemples ».
+- **Suivre** ne touche que le bouton exactement nommé *Follow / Suivre* (jamais *Following / Abonné* : pas de désabonnement).
+  Un compte déjà suivi et une vidéo déjà commentée sont mémorisés (« Oublier les vidéos / comptes mémorisés » pour effacer).
+
+### Android 16
+Mesure de l'écran par `WindowMetrics`, copie des noeuds sans API retirée, service déclaré `isAccessibilityTool`
+(mode Protection avancée d'Android 16), gestion du clavier à l'écran, aucune relance d'activité sans nécessité.
+Sur Android 13+ : *Infos de l'app → ⋮ → Autoriser les paramètres restreints* avant d'activer l'accessibilité.
+
 ## Licence
 
 AfreeBot demande un **jeton** fourni par l'administrateur (application **AfreeBot Admin**, dépôt `Afreebot-admi`).
@@ -76,7 +150,7 @@ Dans les deux cas :
 - Un jeton peut être **lié à un téléphone** (code appareil `A1B2-C3D4` affiché dans l'écran Licence).
 - Le jeton est **signé** (ECDSA P-256) : AfreeBot ne contient que la clé publique, il peut vérifier un jeton mais
   jamais en fabriquer. Reculer l'heure du téléphone suspend la licence.
-- Licence expirée ? Le bouton **Demander un jeton sur WhatsApp** ouvre la discussion avec le code appareil déjà inscrit.
+- Licence expirée ? Les boutons **WhatsApp** et **Telegram** ouvrent la discussion avec l'administrateur (code appareil déjà inscrit ou copié).
 
 **Installer la clé publique (une seule fois)** : dans AfreeBot Admin → *Clé de signature* → *Copier la commande Termux*,
 collez-la dans Termux (elle écrit `app/src/main/assets/license_pubkey.txt`, commit et push). Tant que ce fichier

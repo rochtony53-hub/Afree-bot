@@ -214,24 +214,31 @@ final class LicenseManager {
 
     static String describeActivation(int code) {
         switch (code) {
-            case A_OK: return "Jeton accepté : licence activée.";
-            case A_BAD_FORMAT: return "Jeton illisible. Copiez-le en entier, sans rien ajouter.";
-            case A_BAD_SIGNATURE: return "Jeton invalide (il n'a pas été créé par l'administrateur).";
-            case A_WRONG_DEVICE: return "Ce jeton est réservé à un autre appareil.";
-            case A_ALREADY_USED: return "Ce jeton a déjà été utilisé. Demandez-en un nouveau.";
-            case A_DATE_PASSED: return "Ce jeton n'est plus valable : sa date limite est dépassée. Demandez-en un nouveau.";
-            case A_CLOCK: return "L'heure du téléphone a été reculée. Remettez l'heure exacte puis réessayez.";
-            default: return "Licence non configurée dans cette version de l'application.";
+            case A_OK: return Lang.t("Jeton accepté : licence activée.", "Token accepted: license activated.");
+            case A_BAD_FORMAT: return Lang.t("Jeton illisible. Copiez-le en entier, sans rien ajouter.",
+                    "Unreadable token. Copy it in full, without adding anything.");
+            case A_BAD_SIGNATURE: return Lang.t("Jeton invalide (il n'a pas été créé par l'administrateur).",
+                    "Invalid token (it was not created by the administrator).");
+            case A_WRONG_DEVICE: return Lang.t("Ce jeton est réservé à un autre appareil.",
+                    "This token is reserved for another device.");
+            case A_ALREADY_USED: return Lang.t("Ce jeton a déjà été utilisé. Demandez-en un nouveau.",
+                    "This token has already been used. Ask for a new one.");
+            case A_DATE_PASSED: return Lang.t("Ce jeton n'est plus valable : sa date limite est dépassée. Demandez-en un nouveau.",
+                    "This token is no longer valid: its deadline has passed. Ask for a new one.");
+            case A_CLOCK: return Lang.t("L'heure du téléphone a été reculée. Remettez l'heure exacte puis réessayez.",
+                    "The phone clock was set back. Set the correct time, then try again.");
+            default: return Lang.t("Licence non configurée dans cette version de l'application.",
+                    "License not configured in this version of the app.");
         }
     }
 
-    /** "12 j 5 h", "5 h 30 min", "12 min". */
+    /** "12 j 5 h", "5 h 30 min", "12 min" (anglais : "12 d 5 h"). */
     static String formatRemaining(long ms) {
         long min = ms / 60000L;
         long d = min / (24 * 60);
         long h = (min % (24 * 60)) / 60;
         long m = min % 60;
-        if (d > 0) return d + " j " + h + " h";
+        if (d > 0) return d + (Lang.en ? " d " : " j ") + h + " h";
         if (h > 0) return h + " h " + m + " min";
         return Math.max(1, m) + " min";
     }

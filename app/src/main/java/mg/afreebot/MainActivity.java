@@ -30,6 +30,7 @@ import android.view.animation.AccelerateDecelerateInterpolator;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -55,6 +56,9 @@ public class MainActivity extends Activity {
 
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
+    // Police "gamer" : condensee, grasse, lettres espacees (polices systeme : rien a embarquer)
+    private static final Typeface GX = Typeface.create("sans-serif-condensed", Typeface.NORMAL);
+    private static final Typeface GX_BOLD = Typeface.create("sans-serif-condensed", Typeface.BOLD);
 
     private Prefs prefs;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -71,10 +75,21 @@ public class MainActivity extends Activity {
     private TextView capSwipes;
     private TextView capTime;
     private LinearLayout logCard;
-    private Button btnToggle;
+    private GxViews.PowerButton power;
+    private TextView tvPowerHint;
+    private TextView tvAccessHome;
+    private View licenseCardView;
+    private View settingsPanel;
+    private View fab;
     private CheckBox cbCoord;
     private CheckBox cbFast;
     private CheckBox cbDedupe;
+    private CheckBox cbTaskLike;
+    private CheckBox cbTaskFollow;
+    private CheckBox cbTaskComment;
+    private CheckBox cbTaskRandom;
+    private CheckBox cbTaskShuffle;
+    private EditText etComments;
     private ImageView logo;
     private LicenseManager license;
     private TextView tvLicStatus;
@@ -82,7 +97,12 @@ public class MainActivity extends Activity {
     private TextView tvDevice;
     private EditText etToken;
     private ScrollView scroll;
-    private static final String WHATSAPP_NUMBER = "261322064574";
+    // Contact de l'administrateur : WhatsApp par numero (sans le "+"), Telegram par nom d'utilisateur
+    private static final String CONTACT_NUMBER = "261322064574";
+    // Telegram : le nom d'utilisateur est plus fiable que le numero (qui depend de la confidentialite du compte)
+    private static final String TELEGRAM_USER = "afreebotelegram";
+    /** Rouvrir le panneau Parametres apres le rechargement de l'ecran (changement de langue). */
+    private static boolean reopenSettings = false;
     private ObjectAnimator floatAnim;
     private int toggleState = -1;     // -1 = pas encore stylise, 0 = inactif, 1 = en cours
     private int pillColor = 0;
@@ -103,10 +123,19 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = new Prefs(this);
+        Lang.load(this);
         license = new LicenseManager(this);
         setContentView(buildUi());
         autoDetectApp();
+        if (reopenSettings) {
+            reopenSettings = false;
+            openSettings();
+        }
         refresh();
+    }
+
+    private static String t(String fr, String en) {
+        return Lang.t(fr, en);
     }
 
     @Override
@@ -156,50 +185,104 @@ public class MainActivity extends Activity {
     }
 
     private View buildUi() {
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(c(R.color.bg));
+        frame.addView(buildHome(), new FrameLayout.LayoutParams(MATCH, MATCH));
+        settingsPanel = buildSettingsPanel();
+        settingsPanel.setVisibility(View.GONE);
+        frame.addView(settingsPanel, new FrameLayout.LayoutParams(MATCH, MATCH));
+        fab = new GxViews.GearButton(this);
+        fab.setContentDescription(t("Paramètres", "Settings"));
+        fab.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openSettings(); }
+        });
+        FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(dp(58), dp(58), Gravity.BOTTOM | Gravity.START);
+        fp.leftMargin = dp(18);
+        fp.bottomMargin = dp(22);
+        frame.addView(fab, fp);
+        return frame;
+    }
+
+    private void openSettings() {
+        settingsPanel.setVisibility(View.VISIBLE);
+        fab.setVisibility(View.GONE);
+        refresh();
+    }
+
+    private void closeSettings() {
+        if (!saveSettings()) toast(t("Valeurs invalides : réglages non enregistrés", "Invalid values: settings not saved"));
+        settingsPanel.setVisibility(View.GONE);
+        fab.setVisibility(View.VISIBLE);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (settingsPanel != null && settingsPanel.getVisibility() == View.VISIBLE) {
+            closeSettings();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    /** Ecran d'accueil : robot, gros bouton power, statistiques et licence (jeton). */
+    private View buildHome() {
         ScrollView sv = new ScrollView(this);
         scroll = sv;
         sv.setBackgroundColor(c(R.color.bg));
-        sv.setFillViewport(false);
+        sv.setFillViewport(true);
         sv.setVerticalScrollBarEnabled(false);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(20), dp(16), dp(32));
+        root.setPadding(dp(16), dp(20), dp(16), dp(110));
         root.setClipChildren(false);
         sv.addView(root, new ViewGroup.LayoutParams(MATCH, WRAP));
 
-        // ---- En-tete : robot + titre ----
         root.addView(buildHeader());
-        root.addView(buildLicenseCard());
 
-        // ---- Carte : etat ----
-        LinearLayout stateCard = card();
-        tvAccess = text("", 14, R.color.text, true);
-        tvApp = text("", 13, R.color.muted, false);
-        tvApp.setPadding(0, dp(6), 0, 0);
-        stateCard.addView(tvAccess);
-        stateCard.addView(tvApp);
-        stateCard.addView(outlineButton("Choisir l'application AFree", R.color.cyan, new View.OnClickListener() {
-            @Override public void onClick(View v) { pickApp(false); }
-        }));
+        // ---- Gros bouton power ----
+        power = new GxViews.PowerButton(this);
+        power.setContentDescription(t("Activer ou désactiver la tâche", "Turn the task on or off"));
+        power.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { onToggle(); }
+        });
+        LinearLayout.LayoutParams pw = new LinearLayout.LayoutParams(dp(220), dp(220));
+        pw.gravity = Gravity.CENTER_HORIZONTAL;
+        pw.topMargin = dp(4);
+        root.addView(power, pw);
+
+        tvPowerHint = text("", 13, R.color.muted, true);
+        tvPowerHint.setGravity(Gravity.CENTER);
+        tvPowerHint.setLetterSpacing(0.12f);
+        tvPowerHint.setPadding(0, dp(4), 0, dp(10));
+        root.addView(tvPowerHint, new LinearLayout.LayoutParams(MATCH, WRAP));
 
         tvStatus = text("", 14, R.color.amber, true);
         tvStatus.setGravity(Gravity.CENTER);
         tvStatus.setPadding(dp(12), dp(10), dp(12), dp(10));
         LinearLayout.LayoutParams stp = new LinearLayout.LayoutParams(MATCH, WRAP);
-        stp.topMargin = dp(12);
-        stateCard.addView(tvStatus, stp);
+        stp.bottomMargin = dp(10);
+        root.addView(tvStatus, stp);
+
+        tvAccessHome = text("", 12, R.color.muted, true);
+        tvAccessHome.setGravity(Gravity.CENTER);
+        tvAccessHome.setPadding(0, dp(2), 0, dp(12));
+        tvAccessHome.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showAccessibilityDialog(); }
+        });
+        root.addView(tvAccessHome, new LinearLayout.LayoutParams(MATCH, WRAP));
 
         LinearLayout tiles = new LinearLayout(this);
         tiles.setOrientation(LinearLayout.HORIZONTAL);
         TextView[] refs = new TextView[2];
-        LinearLayout t1 = statTile(R.color.pink, "j'aime", refs);
+        LinearLayout t1 = statTile(R.color.pink, t("j'aime", "likes"), refs);
         tvStatLikes = refs[0];
         capLikes = refs[1];
-        LinearLayout t2 = statTile(R.color.cyan, "vidéos", refs);
+        LinearLayout t2 = statTile(R.color.cyan, t("vidéos", "videos"), refs);
         tvStatSwipes = refs[0];
         capSwipes = refs[1];
-        LinearLayout t3 = statTile(R.color.violet, "durée", refs);
+        LinearLayout t3 = statTile(R.color.violet, t("durée", "time"), refs);
         tvStatTime = refs[0];
         capTime = refs[1];
         LinearLayout.LayoutParams tl1 = new LinearLayout.LayoutParams(0, WRAP, 1f);
@@ -210,56 +293,96 @@ public class MainActivity extends Activity {
         tiles.addView(t1, tl1);
         tiles.addView(t2, tl2);
         tiles.addView(t3, tl3);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(MATCH, WRAP);
-        tlp.topMargin = dp(12);
-        stateCard.addView(tiles, tlp);
+        root.addView(tiles, new LinearLayout.LayoutParams(MATCH, WRAP));
 
         tvCounters = text("", 12, R.color.muted, false);
         tvCounters.setGravity(Gravity.CENTER);
-        tvCounters.setPadding(0, dp(10), 0, 0);
-        stateCard.addView(tvCounters);
+        tvCounters.setPadding(0, dp(10), 0, dp(14));
+        root.addView(tvCounters);
+
+        licenseCardView = buildLicenseCard();
+        root.addView(licenseCardView);
+        return sv;
+    }
+
+    /** Panneau des parametres (ouvert par le bouton flottant en bas a gauche). */
+    private View buildSettingsPanel() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setBackgroundColor(c(R.color.bg));
+        col.setClickable(true);   // le panneau couvre l'accueil : aucun appui ne doit passer au travers
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(8), dp(10), dp(16), dp(10));
+        bar.setBackground(new GxViews.CutDrawable(c(R.color.card), c(R.color.card), c(R.color.border), dp(1), 0f));
+        TextView back = text("‹", 34, R.color.cyan, true);
+        back.setGravity(Gravity.CENTER);
+        back.setContentDescription(t("Retour", "Back"));
+        back.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { closeSettings(); }
+        });
+        bar.addView(back, new LinearLayout.LayoutParams(dp(52), dp(44)));
+        TextView ttl = text(t("PARAMÈTRES", "SETTINGS"), 20, R.color.text, true);
+        ttl.setLetterSpacing(0.16f);
+        ttl.setShadowLayer(dp(8), 0, 0, c(R.color.cyan));
+        bar.addView(ttl, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        col.addView(bar, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(false);
+        sv.setVerticalScrollBarEnabled(false);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(16), dp(16), dp(32));
+        sv.addView(root, new ViewGroup.LayoutParams(MATCH, WRAP));
+        col.addView(sv, new LinearLayout.LayoutParams(MATCH, 0, 1f));
+
+        root.addView(buildLanguageCard());
+
+        // ---- Carte : accessibilite + application ----
+        LinearLayout stateCard = card();
+        stateCard.addView(sectionTitle(t("Système", "System"), R.color.cyan));
+        tvAccess = text("", 14, R.color.text, true);
+        tvApp = text("", 13, R.color.muted, false);
+        tvApp.setPadding(0, dp(6), 0, 0);
+        stateCard.addView(tvAccess);
+        stateCard.addView(tvApp);
+        stateCard.addView(outlineButton(t("Choisir l'application AFree", "Choose the AFree app"), R.color.cyan, new View.OnClickListener() {
+            @Override public void onClick(View v) { pickApp(false); }
+        }));
         root.addView(stateCard);
 
-        // ---- Bouton principal ----
-        btnToggle = primaryButton("ACTIVER LA TÂCHE", R.color.green, R.color.cyan, new View.OnClickListener() {
-            @Override public void onClick(View v) { onToggle(); }
-        });
-        btnToggle.setTextSize(17);
-        btnToggle.setMinimumHeight(dp(62));
-        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(MATCH, WRAP);
-        bp.topMargin = dp(2);
-        bp.bottomMargin = dp(16);
-        btnToggle.setLayoutParams(bp);
-        root.addView(btnToggle);
-
+        root.addView(buildTasksCard());
         // ---- Carte : outils ----
         LinearLayout actions = card();
-        actions.addView(sectionTitle("Outils", R.color.cyan));
-        actions.addView(outlineButton("Activer l'accessibilité", R.color.blue, new View.OnClickListener() {
+        actions.addView(sectionTitle(t("Outils", "Tools"), R.color.cyan));
+        actions.addView(outlineButton(t("Activer l'accessibilité", "Enable accessibility"), R.color.blue, new View.OnClickListener() {
             @Override public void onClick(View v) { showAccessibilityDialog(); }
         }));
-        actions.addView(outlineButton("Autoriser l'arrière-plan (batterie)", R.color.blue, new View.OnClickListener() {
+        actions.addView(outlineButton(t("Autoriser l'arrière-plan (batterie)", "Allow background use (battery)"), R.color.blue, new View.OnClickListener() {
             @Override public void onClick(View v) { openBatterySettings(); }
         }));
-        actions.addView(outlineButton("Calibrer le bouton ❤ (1 appui)", R.color.pink, new View.OnClickListener() {
+        actions.addView(outlineButton(t("Calibrer le bouton ❤ (1 appui)", "Calibrate the ❤ button (1 tap)"), R.color.pink, new View.OnClickListener() {
             @Override public void onClick(View v) { onCalibrate(AfreeBotService.CAL_LIKE); }
         }));
-        actions.addView(outlineButton("Calibrer le bouton actualiser ↻", R.color.pink, new View.OnClickListener() {
+        actions.addView(outlineButton(t("Calibrer le bouton actualiser ↻", "Calibrate the refresh button ↻"), R.color.pink, new View.OnClickListener() {
             @Override public void onClick(View v) { onCalibrate(AfreeBotService.CAL_REFRESH); }
         }));
-        actions.addView(ghostButton("Effacer le calibrage du ❤ et la méthode apprise", new View.OnClickListener() {
+        actions.addView(ghostButton(t("Effacer le calibrage du ❤ et la méthode apprise", "Clear the ❤ calibration and learned method"), new View.OnClickListener() {
             @Override public void onClick(View v) {
                 prefs.clearLikeCalibration();
-                toast("Calibrage effacé : le bot réapprend sur ce téléphone");
+                toast(t("Calibrage effacé : le bot réapprend sur ce téléphone", "Calibration cleared: the bot will relearn on this phone"));
             }
         }));
-        actions.addView(outlineButton("Dump de l'écran (dans 6 s)", R.color.blue, new View.OnClickListener() {
+        actions.addView(outlineButton(t("Dump de l'écran (dans 6 s)", "Screen dump (in 6 s)"), R.color.blue, new View.OnClickListener() {
             @Override public void onClick(View v) { onDump(); }
         }));
-        actions.addView(outlineButton("Partager le dernier dump", R.color.blue, new View.OnClickListener() {
+        actions.addView(outlineButton(t("Partager le dernier dump", "Share the last dump"), R.color.blue, new View.OnClickListener() {
             @Override public void onClick(View v) { shareDump(); }
         }));
-        actions.addView(outlineButton("Afficher / masquer le journal", R.color.violet, new View.OnClickListener() {
+        actions.addView(outlineButton(t("Afficher / masquer le journal", "Show / hide the log"), R.color.violet, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 logCard.setVisibility(logCard.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
                 refresh();
@@ -269,25 +392,25 @@ public class MainActivity extends Activity {
 
         // ---- Carte : reglages ----
         LinearLayout settings = card();
-        settings.addView(sectionTitle("Réglages", R.color.violet));
-        addField(settings, "min_delay", "Attente minimale avant défilement (s)", fmt(prefs.minDelayMs() / 1000.0), true);
-        addField(settings, "max_delay", "Attente maximale avant défilement (s)", fmt(prefs.maxDelayMs() / 1000.0), true);
-        addField(settings, "like_percent", "Probabilité de j'aime (%)", String.valueOf(prefs.likePercent()), false);
-        addField(settings, "max_likes", "Limite de j'aime par session (0 = illimité)", String.valueOf(prefs.maxLikes()), false);
-        addField(settings, "pause_every", "Pause longue toutes les N vidéos (0 = jamais)", String.valueOf(prefs.pauseEvery()), false);
-        addField(settings, "pause_min", "Durée de pause minimale (s)", String.valueOf(prefs.pauseMinS()), false);
-        addField(settings, "pause_max", "Durée de pause maximale (s)", String.valueOf(prefs.pauseMaxS()), false);
-        addField(settings, "entry_taps", "Appuis sur l'onglet Shorts au départ (0 à 3)", String.valueOf(prefs.entryTaps()), false);
-        addField(settings, "like_x", "Bouton j'aime : position X (% de la largeur)", fmt(prefs.likeXPermille() / 10.0), true);
-        addField(settings, "like_y", "Bouton j'aime : position Y (% de la hauteur)", fmt(prefs.likeYPermille() / 10.0), true);
-        addField(settings, "like_id", "Identifiant du bouton j'aime (facultatif)", prefs.likeIdPart(), false);
+        settings.addView(sectionTitle(t("Réglages", "Settings"), R.color.violet));
+        addField(settings, "min_delay", t("Attente minimale avant défilement (s)", "Minimum wait before scrolling (s)"), fmt(prefs.minDelayMs() / 1000.0), true);
+        addField(settings, "max_delay", t("Attente maximale avant défilement (s)", "Maximum wait before scrolling (s)"), fmt(prefs.maxDelayMs() / 1000.0), true);
+        addField(settings, "like_percent", t("Probabilité de j'aime (%)", "Like probability (%)"), String.valueOf(prefs.likePercent()), false);
+        addField(settings, "max_likes", t("Limite de j'aime par session (0 = illimité)", "Likes limit per session (0 = unlimited)"), String.valueOf(prefs.maxLikes()), false);
+        addField(settings, "pause_every", t("Pause longue toutes les N vidéos (0 = jamais)", "Long pause every N videos (0 = never)"), String.valueOf(prefs.pauseEvery()), false);
+        addField(settings, "pause_min", t("Durée de pause minimale (s)", "Minimum pause length (s)"), String.valueOf(prefs.pauseMinS()), false);
+        addField(settings, "pause_max", t("Durée de pause maximale (s)", "Maximum pause length (s)"), String.valueOf(prefs.pauseMaxS()), false);
+        addField(settings, "entry_taps", t("Appuis sur l'onglet Shorts au départ (0 à 3)", "Taps on the Shorts tab at start (0 to 3)"), String.valueOf(prefs.entryTaps()), false);
+        addField(settings, "like_x", t("Bouton j'aime : position X (% de la largeur)", "Like button: X position (% of width)"), fmt(prefs.likeXPermille() / 10.0), true);
+        addField(settings, "like_y", t("Bouton j'aime : position Y (% de la hauteur)", "Like button: Y position (% of height)"), fmt(prefs.likeYPermille() / 10.0), true);
+        addField(settings, "like_id", t("Identifiant du bouton j'aime (facultatif)", "Like button identifier (optional)"), prefs.likeIdPart(), false);
         fields.get("like_id").setInputType(InputType.TYPE_CLASS_TEXT);
-        fields.get("like_id").setHint("ex. like_button");
-        addField(settings, "refresh_after", "Actualiser le fil après N vidéos déjà aimées d'affilée (0 = jamais)", String.valueOf(prefs.refreshAfter()), false);
-        addField(settings, "refresh_x", "Bouton actualiser : position X (% de la largeur)", fmt(prefs.refreshXPermille() / 10.0), true);
-        addField(settings, "refresh_y", "Bouton actualiser : position Y (% de la hauteur)", fmt(prefs.refreshYPermille() / 10.0), true);
+        fields.get("like_id").setHint(t("ex. like_button", "e.g. like_button"));
+        addField(settings, "refresh_after", t("Actualiser le fil après N vidéos déjà traitées d'affilée (0 = jamais)", "Refresh the feed after N already-handled videos in a row (0 = never)"), String.valueOf(prefs.refreshAfter()), false);
+        addField(settings, "refresh_x", t("Bouton actualiser : position X (% de la largeur)", "Refresh button: X position (% of width)"), fmt(prefs.refreshXPermille() / 10.0), true);
+        addField(settings, "refresh_y", t("Bouton actualiser : position Y (% de la hauteur)", "Refresh button: Y position (% of height)"), fmt(prefs.refreshYPermille() / 10.0), true);
         cbCoord = new CheckBox(this);
-        cbCoord.setText("Utiliser les coordonnées si le bouton est introuvable");
+        cbCoord.setText(t("Utiliser les coordonnées si le bouton est introuvable", "Use coordinates if the button cannot be found"));
         cbCoord.setTextColor(c(R.color.text));
         cbCoord.setTextSize(13);
         cbCoord.setButtonTintList(new ColorStateList(
@@ -298,7 +421,7 @@ public class MainActivity extends Activity {
         cbp.topMargin = dp(12);
         settings.addView(cbCoord, cbp);
         cbFast = new CheckBox(this);
-        cbFast.setText("Mode rapide (défilement et attente réduits)");
+        cbFast.setText(t("Mode rapide (défilement et attente réduits)", "Fast mode (shorter scroll and wait)"));
         cbFast.setTextColor(c(R.color.text));
         cbFast.setTextSize(13);
         cbFast.setButtonTintList(new ColorStateList(
@@ -307,7 +430,7 @@ public class MainActivity extends Activity {
         cbFast.setChecked(prefs.fastMode());
         settings.addView(cbFast, new LinearLayout.LayoutParams(MATCH, WRAP));
         cbDedupe = new CheckBox(this);
-        cbDedupe.setText("Ne pas re-aimer une vidéo déjà vue (anti-doublons)");
+        cbDedupe.setText(t("Ne pas re-aimer une vidéo déjà vue (anti-doublons)", "Do not re-like a video already seen (anti-duplicates)"));
         cbDedupe.setTextColor(c(R.color.text));
         cbDedupe.setTextSize(13);
         cbDedupe.setButtonTintList(new ColorStateList(
@@ -315,26 +438,25 @@ public class MainActivity extends Activity {
                 new int[]{c(R.color.green), c(R.color.muted)}));
         cbDedupe.setChecked(prefs.dedupe());
         settings.addView(cbDedupe, new LinearLayout.LayoutParams(MATCH, WRAP));
-        settings.addView(primaryButton("Enregistrer les réglages", R.color.cyan, R.color.blue, new View.OnClickListener() {
+        settings.addView(primaryButton(t("Enregistrer les réglages", "Save settings"), R.color.cyan, R.color.blue, new View.OnClickListener() {
             @Override public void onClick(View v) {
-                if (saveSettings()) toast("Réglages enregistrés");
+                if (saveSettings()) toast(t("Réglages enregistrés", "Settings saved"));
             }
         }));
-        settings.addView(ghostButton("Oublier les vidéos mémorisées", new View.OnClickListener() {
+        settings.addView(ghostButton(t("Oublier les vidéos / comptes mémorisés", "Forget remembered videos / accounts"), new View.OnClickListener() {
             @Override public void onClick(View v) {
-                int n = prefs.seenCount();
-                prefs.clearSeen();
-                toast(n + " vidéo(s) oubliée(s)");
+                int n = prefs.clearSeen();
+                toast(n + t(" entrée(s) oubliée(s) (j'aime, commentaires, suivis)", " entrie(s) forgotten (likes, comments, follows)"));
             }
         }));
-        settings.addView(ghostButton("Valeurs par défaut", new View.OnClickListener() {
+        settings.addView(ghostButton(t("Valeurs par défaut", "Default values"), new View.OnClickListener() {
             @Override public void onClick(View v) { resetSettings(); }
         }));
         root.addView(settings);
 
         // ---- Carte : journal ----
         logCard = card();
-        logCard.addView(sectionTitle("Journal (récent en haut)", R.color.pink));
+        logCard.addView(sectionTitle(t("Journal (récent en haut)", "Log (newest first)"), R.color.pink));
         tvLog = text("", 11, R.color.muted, false);
         tvLog.setTypeface(Typeface.MONOSPACE);
         tvLog.setTextIsSelectable(true);
@@ -342,22 +464,119 @@ public class MainActivity extends Activity {
         logCard.setVisibility(View.GONE);
         root.addView(logCard);
 
-        TextView foot = text("AfreeBot " + versionName() + " · Aucune donnée n'est envoyée : tout reste sur ce téléphone.",
+        TextView foot = text("AfreeBot " + versionName() + t(" · Aucune donnée n'est envoyée : tout reste sur ce téléphone.", " · No data is sent: everything stays on this phone."),
                 11, R.color.muted, false);
         foot.setGravity(Gravity.CENTER);
         foot.setPadding(0, dp(10), 0, 0);
         root.addView(foot);
 
-        return sv;
+        return col;
     }
 
     // =====================================================================
-    //  Licence : jeton, code appareil, WhatsApp
+    //  Taches : j'aime / suivre / commentaires / aleatoire
+    // =====================================================================
+
+    private CheckBox taskBox(String label, int tintRes, boolean checked) {
+        CheckBox cb = new CheckBox(this);
+        cb.setText(label);
+        cb.setTextColor(c(R.color.text));
+        cb.setTextSize(13);
+        cb.setTypeface(GX);
+        cb.setButtonTintList(new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{c(tintRes), c(R.color.muted)}));
+        cb.setChecked(checked);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        lp.topMargin = dp(6);
+        cb.setLayoutParams(lp);
+        return cb;
+    }
+
+    private View buildTasksCard() {
+        LinearLayout card = card();
+        card.addView(sectionTitle(t("Tâches du bot", "Bot tasks"), R.color.pink));
+        TextView help = text(t("Par défaut le bot fait les 3 sur CHAQUE vidéo, dans un ordre différent à chaque fois "
+                + "(j'aime, commentaire → ✕, profil → suivre → défilement → retour). "
+                + "Cochez une seule tâche pour ne faire que celle-là. "
+                + "Avec « Aléatoire », chaque vidéo reçoit un mélange au hasard des tâches cochées.",
+                "By default the bot does all 3 on EVERY video, in a different order each time "
+                + "(like, comment → ✕, profile → follow → scroll → back). "
+                + "Tick a single task to do only that one. "
+                + "With “Random”, each video gets a random mix of the ticked tasks."),
+                12, R.color.muted, false);
+        card.addView(help);
+        cbTaskLike = taskBox(t("J'aime", "Like"), R.color.pink, prefs.taskLike());
+        cbTaskFollow = taskBox(t("Suivre (ouvre le profil de l'auteur, touche Suivre, fait défiler, revient)", "Follow (opens the author's profile, taps Follow, scrolls, comes back)"),
+                R.color.cyan, prefs.taskFollow());
+        cbTaskComment = taskBox(t("Commentaires (écrit un exemple au hasard, envoie, ferme)", "Comments (writes a random example, sends, closes)"),
+                R.color.violet, prefs.taskComment());
+        cbTaskRandom = taskBox(t("Aléatoire (mélange au hasard des tâches cochées, vidéo par vidéo)", "Random (random mix of the ticked tasks, video by video)"),
+                R.color.green, prefs.taskRandom());
+        card.addView(cbTaskLike);
+        card.addView(cbTaskFollow);
+        card.addView(cbTaskComment);
+        card.addView(cbTaskRandom);
+        cbTaskShuffle = taskBox(t("Ordre mélangé (j'aime, commentaire et suivre dans un ordre différent à chaque vidéo)", "Shuffled order (like, comment and follow in a different order on each video)"),
+                R.color.amber, prefs.taskShuffle());
+        card.addView(cbTaskShuffle);
+
+        TextView l = text(t("Commentaires (un par ligne, choisis au hasard)", "Comments (one per line, picked at random)"), 12, R.color.muted, false);
+        l.setPadding(0, dp(12), 0, dp(3));
+        card.addView(l);
+        etComments = new EditText(this);
+        etComments.setText(prefs.commentsText());
+        etComments.setTextColor(c(R.color.text));
+        etComments.setHintTextColor(c(R.color.muted));
+        etComments.setTextSize(13);
+        etComments.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        etComments.setMinLines(6);
+        etComments.setGravity(Gravity.TOP | Gravity.START);
+        StateListDrawable bg = new StateListDrawable();
+        bg.addState(new int[]{android.R.attr.state_focused}, cut(c(R.color.field), c(R.color.violet), 2, 8));
+        bg.addState(new int[]{}, cut(c(R.color.field), c(R.color.border), 1, 8));
+        etComments.setBackground(bg);
+        etComments.setPadding(dp(12), dp(10), dp(12), dp(10));
+        card.addView(etComments, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        card.addView(outlineButton(t("Coller des commentaires (presse-papiers)", "Paste comments (clipboard)"), R.color.violet, new View.OnClickListener() {
+            @Override public void onClick(View v) { pasteComments(); }
+        }));
+        card.addView(ghostButton(t("Remettre les 10 exemples standard", "Restore the 10 standard examples"), new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                etComments.setText(TextRules.defaultCommentsText());
+                toast(t("10 exemples remis (touchez Enregistrer les réglages)", "10 examples restored (tap Save settings)"));
+            }
+        }));
+        return card;
+    }
+
+    /** Ajoute le contenu du presse-papiers (une ligne = un commentaire) a la liste. */
+    private void pasteComments() {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            ClipData clip = cm == null ? null : cm.getPrimaryClip();
+            CharSequence t = (clip == null || clip.getItemCount() == 0) ? null : clip.getItemAt(0).coerceToText(this);
+            if (t == null || t.toString().trim().isEmpty()) {
+                toast(t("Le presse-papiers est vide", "The clipboard is empty"));
+                return;
+            }
+            String cur = etComments.getText().toString();
+            etComments.setText((cur.trim().isEmpty() ? "" : cur.replaceAll("\\s+$", "") + "\n") + t.toString().trim());
+            toast(t("Collé : touchez Enregistrer les réglages", "Pasted: tap Save settings"));
+        } catch (Throwable e) {
+            toast(t("Impossible de lire le presse-papiers", "Cannot read the clipboard"));
+        }
+    }
+
+    // =====================================================================
+    //  Licence : jeton, code appareil, contact WhatsApp / Telegram
     // =====================================================================
 
     private View buildLicenseCard() {
         LinearLayout card = card();
-        card.addView(sectionTitle("Licence", R.color.green));
+        card.addView(sectionTitle(t("Licence", "License"), R.color.green));
 
         tvLicStatus = text("", 14, R.color.amber, true);
         tvLicInfo = text("", 12, R.color.muted, false);
@@ -371,7 +590,7 @@ public class MainActivity extends Activity {
         card.addView(tvDevice);
 
         etToken = new EditText(this);
-        etToken.setHint("Collez votre jeton ici");
+        etToken.setHint(t("Collez votre jeton ici", "Paste your token here"));
         etToken.setHintTextColor(c(R.color.muted));
         etToken.setTextColor(c(R.color.text));
         etToken.setTextSize(12);
@@ -381,24 +600,35 @@ public class MainActivity extends Activity {
         etToken.setMinLines(3);
         etToken.setGravity(Gravity.TOP | Gravity.START);
         StateListDrawable bg = new StateListDrawable();
-        bg.addState(new int[]{android.R.attr.state_focused}, rounded(c(R.color.field), 12, c(R.color.green), 2));
-        bg.addState(new int[]{}, rounded(c(R.color.field), 12, c(R.color.border), 1));
+        bg.addState(new int[]{android.R.attr.state_focused}, cut(c(R.color.field), c(R.color.green), 2, 8));
+        bg.addState(new int[]{}, cut(c(R.color.field), c(R.color.border), 1, 8));
         etToken.setBackground(bg);
         etToken.setPadding(dp(12), dp(10), dp(12), dp(10));
         LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(MATCH, WRAP);
         ep.topMargin = dp(10);
         card.addView(etToken, ep);
 
-        card.addView(primaryButton("Activer le jeton", R.color.green, R.color.cyan, new View.OnClickListener() {
+        card.addView(primaryButton(t("Activer le jeton", "Activate token"), R.color.green, R.color.cyan, new View.OnClickListener() {
             @Override public void onClick(View v) { onActivateToken(); }
         }));
-        card.addView(outlineButton("Demander un jeton sur WhatsApp", R.color.green, new View.OnClickListener() {
+        TextView ask = text(t("Demander un jeton :", "Request a token:"), 12, R.color.muted, false);
+        ask.setPadding(0, dp(10), 0, 0);
+        card.addView(ask);
+        // WhatsApp, puis Telegram juste en dessous (meme numero)
+        card.addView(contactButton("WhatsApp", R.drawable.ic_contact_chat, R.color.green, new View.OnClickListener() {
             @Override public void onClick(View v) { openWhatsApp(); }
         }));
-        card.addView(ghostButton("Copier mon code appareil", new View.OnClickListener() {
+        card.addView(contactButton("Telegram", R.drawable.ic_contact_send, R.color.cyan, new View.OnClickListener() {
+            @Override public void onClick(View v) { openTelegram(); }
+        }));
+        TextView num = text("WhatsApp +" + CONTACT_NUMBER + "  ·  Telegram @" + TELEGRAM_USER, 12, R.color.muted, false);
+        num.setGravity(Gravity.CENTER);
+        num.setPadding(0, dp(2), 0, 0);
+        card.addView(num);
+        card.addView(ghostButton(t("Copier mon code appareil", "Copy my device code"), new View.OnClickListener() {
             @Override public void onClick(View v) {
-                copyText("Code appareil AfreeBot", license.deviceCode());
-                toast("Code appareil copié");
+                copyText("AfreeBot", license.deviceCode());
+                toast(t("Code appareil copié", "Device code copied"));
             }
         }));
         return card;
@@ -412,67 +642,94 @@ public class MainActivity extends Activity {
         switch (st) {
             case LicenseManager.ACTIVE:
                 color = R.color.green;
-                title = "● Licence active";
-                info = "Expire le " + LicenseManager.formatDate(license.expiresAt())
-                        + " · reste " + LicenseManager.formatRemaining(license.remainingMs());
+                title = t("● Licence active", "● License active");
+                info = t("Expire le ", "Expires on ") + LicenseManager.formatDate(license.expiresAt())
+                        + t(" · reste ", " · ") + LicenseManager.formatRemaining(license.remainingMs())
+                        + t("", " left");
                 break;
             case LicenseManager.EXPIRED:
                 color = R.color.red;
-                title = "● Licence expirée";
-                info = "Demandez un nouveau jeton sur WhatsApp, puis collez-le ci-dessous.";
+                title = t("● Licence expirée", "● License expired");
+                info = t("Demandez un nouveau jeton sur WhatsApp ou Telegram, puis collez-le ci-dessous.",
+                        "Ask for a new token on WhatsApp or Telegram, then paste it below.");
                 break;
             case LicenseManager.CLOCK:
                 color = R.color.red;
-                title = "● Heure du téléphone incorrecte";
-                info = "Remettez l'heure exacte (réglage automatique) pour continuer.";
+                title = t("● Heure du téléphone incorrecte", "● Phone clock is wrong");
+                info = t("Remettez l'heure exacte (réglage automatique) pour continuer.",
+                        "Set the correct time (automatic setting) to continue.");
                 break;
             case LicenseManager.TAMPERED:
                 color = R.color.red;
-                title = "● Données de licence invalides";
-                info = "Collez un nouveau jeton pour réactiver la licence.";
+                title = t("● Données de licence invalides", "● Invalid license data");
+                info = t("Collez un nouveau jeton pour réactiver la licence.", "Paste a new token to reactivate the license.");
                 break;
             case LicenseManager.NO_KEY:
                 color = R.color.red;
-                title = "● Licence non configurée";
-                info = "Cette version ne contient pas de clé de licence.";
+                title = t("● Licence non configurée", "● License not configured");
+                info = t("Cette version ne contient pas de clé de licence.", "This version does not contain a license key.");
                 break;
             default:
                 color = R.color.amber;
-                title = "● Licence requise";
-                info = "Collez le jeton reçu de l'administrateur pour utiliser AfreeBot.";
+                title = t("● Licence requise", "● License required");
+                info = t("Collez le jeton reçu de l'administrateur pour utiliser AfreeBot.",
+                        "Paste the token you received from the administrator to use AfreeBot.");
                 break;
         }
         tvLicStatus.setText(title);
         tvLicStatus.setTextColor(c(color));
         tvLicInfo.setText(info);
-        tvDevice.setText("Code appareil : " + license.deviceCode());
+        tvDevice.setText(t("Code appareil : ", "Device code: ") + license.deviceCode());
     }
 
     private void onActivateToken() {
         String token = etToken.getText().toString().trim();
         if (token.isEmpty()) {
-            toast("Collez d'abord le jeton");
+            toast(t("Collez d'abord le jeton", "Paste the token first"));
             return;
         }
         int r = license.activate(token);
         new AlertDialog.Builder(this)
-                .setTitle(r == LicenseManager.A_OK ? "Licence activée" : "Jeton refusé")
+                .setTitle(r == LicenseManager.A_OK ? t("Licence activée", "License activated") : t("Jeton refusé", "Token refused"))
                 .setMessage(LicenseManager.describeActivation(r)
                         + (r == LicenseManager.A_OK
-                        ? "\n\nValable jusqu'au " + LicenseManager.formatDate(license.expiresAt()) + "." : ""))
+                        ? "\n\n" + t("Valable jusqu'au ", "Valid until ") + LicenseManager.formatDate(license.expiresAt()) + "." : ""))
                 .setPositiveButton("OK", null)
                 .show();
         if (r == LicenseManager.A_OK) etToken.setText("");
         refresh();
     }
 
+    private String tokenRequestMessage() {
+        return t("Bonjour, je souhaite obtenir un jeton AfreeBot.\nCode appareil : ",
+                "Hello, I would like to get an AfreeBot token.\nDevice code: ") + license.deviceCode();
+    }
+
+    /** WhatsApp : le message (avec le code appareil) est deja ecrit dans la discussion. */
     private void openWhatsApp() {
-        String msg = "Bonjour, je souhaite obtenir un jeton AfreeBot.\nCode appareil : " + license.deviceCode();
         try {
-            Uri u = Uri.parse("https://wa.me/" + WHATSAPP_NUMBER + "?text=" + Uri.encode(msg));
+            Uri u = Uri.parse("https://wa.me/" + CONTACT_NUMBER + "?text=" + Uri.encode(tokenRequestMessage()));
             startActivity(new Intent(Intent.ACTION_VIEW, u));
-        } catch (Throwable t) {
-            toast("Impossible d'ouvrir WhatsApp");
+        } catch (Throwable e) {
+            toast(t("Impossible d'ouvrir WhatsApp", "Cannot open WhatsApp"));
+        }
+    }
+
+    /**
+     * Telegram : un lien ne peut pas pre-ecrire le message ; il est donc copie dans le presse-papiers
+     * (a coller dans la discussion). Application Telegram d'abord (nom d'utilisateur), sinon lien web t.me.
+     */
+    private void openTelegram() {
+        copyText("AfreeBot", tokenRequestMessage());
+        toast(t("Message copié : collez-le dans Telegram", "Message copied: paste it in Telegram"));
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("tg://resolve?domain=" + TELEGRAM_USER)));
+        } catch (Throwable e) {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/" + TELEGRAM_USER)));
+            } catch (Throwable e2) {
+                toast(t("Impossible d'ouvrir Telegram", "Cannot open Telegram"));
+            }
         }
     }
 
@@ -486,24 +743,24 @@ public class MainActivity extends Activity {
     /** Calibrage en un appui : AFree s'ouvre, puis une couche invite a toucher le bouton. */
     private void onCalibrate(int kind) {
         if (!AfreeBotService.isConnected()) {
-            toast("Activez d'abord le service d'accessibilité");
+            toast(t("Activez d'abord le service d'accessibilité", "Enable the accessibility service first"));
             return;
         }
         String pkg = prefs.targetPackage();
         Intent launch = pkg.isEmpty() ? null : getPackageManager().getLaunchIntentForPackage(pkg);
         if (launch == null) {
-            toast("Choisissez d'abord l'application AFree");
+            toast(t("Choisissez d'abord l'application AFree", "Choose the AFree app first"));
             return;
         }
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
             startActivity(launch);
         } catch (Throwable t) {
-            toast("Ouverture d'AFree impossible");
+            toast(t("Ouverture d'AFree impossible", "Cannot open AFree"));
             return;
         }
         AfreeBotService.startCalibration(kind, 2500);
-        toast("Ouvrez une vidéo Shorts : touchez le bouton quand la consigne apparaît");
+        toast(t("Ouvrez une vidéo Shorts : touchez le bouton quand la consigne apparaît", "Open a Shorts video: tap the button when the instruction appears"));
     }
 
     private View buildHeader() {
@@ -511,19 +768,22 @@ public class MainActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setClipChildren(false);
-        row.setPadding(0, 0, 0, dp(16));
+        row.setPadding(0, 0, 0, dp(10));
 
         logo = new ImageView(this);
         logo.setImageResource(R.drawable.robot_logo);
         logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        logo.setContentDescription("Robot AfreeBot");
-        row.addView(logo, new LinearLayout.LayoutParams(dp(78), dp(78)));
+        logo.setContentDescription(t("Robot AfreeBot", "AfreeBot robot"));
+        row.addView(logo, new LinearLayout.LayoutParams(dp(72), dp(72)));
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        TextView title = text("AfreeBot", 30, R.color.text, true);
-        title.setShadowLayer(dp(10), 0, 0, c(R.color.cyan));
-        TextView sub = text("J'aime et défilement automatiques pour AFree", 13, R.color.muted, false);
+        TextView title = text("AFREEBOT", 30, R.color.text, true);
+        title.setLetterSpacing(0.16f);
+        title.setShadowLayer(dp(12), 0, 0, c(R.color.cyan));
+        TextView sub = text(t("J'AIME · SUIVRE · COMMENTAIRES · AUTO ", "LIKE · FOLLOW · COMMENTS · AUTO ") + versionName().toUpperCase(Locale.ROOT),
+                11, R.color.cyan, true);
+        sub.setLetterSpacing(0.12f);
         sub.setPadding(0, dp(2), 0, 0);
         col.addView(title);
         col.addView(sub);
@@ -542,6 +802,62 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------- Langue (parametres) ----------
+
+    private View buildLanguageCard() {
+        LinearLayout card = card();
+        card.addView(sectionTitle(t("Langue", "Language"), R.color.blue));
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.addView(languageButton("FRANÇAIS", false), languageLp(true));
+        row.addView(languageButton("ENGLISH", true), languageLp(false));
+        card.addView(row, new LinearLayout.LayoutParams(MATCH, WRAP));
+        return card;
+    }
+
+    private LinearLayout.LayoutParams languageLp(boolean first) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, WRAP, 1f);
+        if (first) lp.rightMargin = dp(8);
+        return lp;
+    }
+
+    /** Bouton de langue : plein pour la langue active, a contour pour l'autre. */
+    private Button languageButton(String label, final boolean english) {
+        View.OnClickListener l = new View.OnClickListener() {
+            @Override public void onClick(View v) { setLanguage(english); }
+        };
+        Button b = (english == Lang.en)
+                ? primaryButton(label, R.color.cyan, R.color.blue, l)
+                : outlineButton(label, R.color.cyan, l);
+        b.setLayoutParams(new LinearLayout.LayoutParams(0, WRAP, 1f));
+        ((LinearLayout.LayoutParams) b.getLayoutParams()).topMargin = dp(8);
+        return b;
+    }
+
+    /** Change la langue : enregistre les reglages en cours, puis recharge l'ecran en rouvrant les Parametres. */
+    private void setLanguage(boolean english) {
+        if (english == Lang.en) return;
+        if (!saveSettings()) return;     // valeurs invalides : on garde l'ecran pour les corriger
+        prefs.setLang(english ? Lang.EN : Lang.FR);
+        Lang.en = english;
+        if (!AfreeBotService.isRunning()) AfreeBotService.status = "";
+        reopenSettings = true;
+        recreate();
+    }
+
+    /** Bouton de contact (WhatsApp / Telegram) avec son icone a gauche, teinte a la couleur du bouton. */
+    private Button contactButton(String label, int iconRes, int accentRes, View.OnClickListener l) {
+        Button b = outlineButton(label, accentRes, l);
+        Drawable ic = getDrawable(iconRes).mutate();
+        // Icone generique (vecteur) : teintee. Une image PNG (logo officiel) garde ses propres couleurs.
+        if (!(ic instanceof android.graphics.drawable.BitmapDrawable)) ic.setTint(c(accentRes));
+        ic.setBounds(0, 0, dp(26), dp(26));
+        b.setCompoundDrawablesRelative(ic, null, null, null);
+        b.setCompoundDrawablePadding(dp(12));
+        b.setContentDescription(label);
+        return b;
+    }
+
     // ---------- Briques graphiques ----------
 
     private TextView text(String s, int sp, int colorRes, boolean bold) {
@@ -549,7 +865,8 @@ public class MainActivity extends Activity {
         t.setText(s);
         t.setTextSize(sp);
         t.setTextColor(c(colorRes));
-        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTypeface(bold ? GX_BOLD : GX);
+        t.setLetterSpacing(bold ? 0.05f : 0.03f);
         return t;
     }
 
@@ -561,6 +878,15 @@ public class MainActivity extends Activity {
         return g;
     }
 
+    /** Forme gamer a coins coupes (haut-gauche / bas-droit). */
+    private Drawable cut(int fill, int strokeColor, int strokeDp, int cutDp) {
+        return new GxViews.CutDrawable(fill, fill, strokeColor, dp(strokeDp), dp(cutDp));
+    }
+
+    private Drawable cutGradient(int from, int to, int cutDp) {
+        return new GxViews.CutDrawable(from, to, 0, 0f, dp(cutDp));
+    }
+
     private GradientDrawable gradient(int from, int to, int radiusDp) {
         GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{from, to});
         g.setCornerRadius(dp(radiusDp));
@@ -568,9 +894,7 @@ public class MainActivity extends Activity {
     }
 
     private Drawable ripple(Drawable content, int radiusDp) {
-        GradientDrawable mask = new GradientDrawable();
-        mask.setColor(0xFFFFFFFF);
-        mask.setCornerRadius(dp(radiusDp));
+        Drawable mask = new GxViews.CutDrawable(0xFFFFFFFF, 0xFFFFFFFF, 0, 0f, dp(10));
         return new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), content, mask);
     }
 
@@ -597,14 +921,17 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(4), dp(18));
         blp.rightMargin = dp(10);
         row.addView(bar, blp);
-        row.addView(text(s, 16, R.color.text, true));
+        TextView st = text(s, 15, R.color.text, true);
+        st.setAllCaps(true);
+        st.setLetterSpacing(0.14f);
+        row.addView(st);
         return row;
     }
 
     private LinearLayout card() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(rounded(c(R.color.card), 18, c(R.color.border), 1));
+        card.setBackground(cut(c(R.color.card), c(R.color.border), 1, 16));
         card.setPadding(dp(16), dp(16), dp(16), dp(16));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH, WRAP);
         lp.bottomMargin = dp(14);
@@ -616,7 +943,7 @@ public class MainActivity extends Activity {
         LinearLayout t = new LinearLayout(this);
         t.setOrientation(LinearLayout.VERTICAL);
         t.setGravity(Gravity.CENTER);
-        t.setBackground(rounded(c(R.color.field), 14, c(R.color.border), 1));
+        t.setBackground(cut(c(R.color.field), c(R.color.border), 1, 8));
         t.setPadding(dp(6), dp(12), dp(6), dp(10));
         TextView v = text("0", 22, accentRes, true);
         v.setGravity(Gravity.CENTER);
@@ -633,8 +960,10 @@ public class MainActivity extends Activity {
     private Button baseButton(String label, View.OnClickListener l) {
         Button b = new Button(this);
         b.setText(label);
-        b.setAllCaps(false);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setAllCaps(true);
+        b.setTypeface(GX_BOLD);
+        b.setLetterSpacing(0.08f);
+        b.setTextSize(14);
         b.setStateListAnimator(null);
         b.setPadding(dp(16), dp(12), dp(16), dp(12));
         b.setOnClickListener(l);
@@ -649,7 +978,7 @@ public class MainActivity extends Activity {
     private Button primaryButton(String label, int fromRes, int toRes, View.OnClickListener l) {
         Button b = baseButton(label, l);
         b.setTextColor(c(R.color.ink));
-        b.setBackground(ripple(gradient(c(fromRes), c(toRes), 14), 14));
+        b.setBackground(ripple(cutGradient(c(fromRes), c(toRes), 10), 10));
         glow(b, c(fromRes));
         return b;
     }
@@ -659,7 +988,7 @@ public class MainActivity extends Activity {
         Button b = baseButton(label, l);
         int a = c(accentRes);
         b.setTextColor(a);
-        b.setBackground(ripple(rounded(alpha(a, 0x14), 14, alpha(a, 0x99), 1), 14));
+        b.setBackground(ripple(cut(alpha(a, 0x14), alpha(a, 0x99), 1, 10), 10));
         return b;
     }
 
@@ -667,7 +996,7 @@ public class MainActivity extends Activity {
     private Button ghostButton(String label, View.OnClickListener l) {
         Button b = baseButton(label, l);
         b.setTextColor(c(R.color.muted));
-        b.setBackground(ripple(rounded(0x00000000, 14, c(R.color.border), 1), 14));
+        b.setBackground(ripple(cut(0x00000000, c(R.color.border), 1, 10), 10));
         return b;
     }
 
@@ -684,8 +1013,8 @@ public class MainActivity extends Activity {
                 ? (InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL)
                 : InputType.TYPE_CLASS_NUMBER);
         StateListDrawable bg = new StateListDrawable();
-        bg.addState(new int[]{android.R.attr.state_focused}, rounded(c(R.color.field), 12, c(R.color.cyan), 2));
-        bg.addState(new int[]{}, rounded(c(R.color.field), 12, c(R.color.border), 1));
+        bg.addState(new int[]{android.R.attr.state_focused}, cut(c(R.color.field), c(R.color.cyan), 2, 8));
+        bg.addState(new int[]{}, cut(c(R.color.field), c(R.color.border), 1, 8));
         e.setBackground(bg);
         e.setPadding(dp(14), dp(11), dp(14), dp(11));
         parent.addView(e, new LinearLayout.LayoutParams(MATCH, WRAP));
@@ -713,25 +1042,30 @@ public class MainActivity extends Activity {
         boolean running = AfreeBotService.isRunning();
 
         if (!enabled) {
-            tvAccess.setText("● Accessibilité : désactivée");
+            tvAccess.setText(t("● Accessibilité : désactivée", "● Accessibility: off"));
             tvAccess.setTextColor(c(R.color.red));
         } else if (!connected) {
-            tvAccess.setText("● Accessibilité : activée, démarrage du service…");
+            tvAccess.setText(t("● Accessibilité : activée, démarrage du service…", "● Accessibility: on, starting the service…"));
             tvAccess.setTextColor(c(R.color.amber));
         } else {
-            tvAccess.setText("● Accessibilité : active");
+            tvAccess.setText(t("● Accessibilité : active", "● Accessibility: active"));
             tvAccess.setTextColor(c(R.color.green));
         }
 
-        String pkg = prefs.targetPackage();
-        tvApp.setText("Application cible : " + (pkg.isEmpty() ? "non choisie" : appLabel(pkg) + "\n" + pkg));
+        tvAccessHome.setText(tvAccess.getText().toString().toUpperCase(Lang.en ? Locale.ENGLISH : Locale.FRENCH));
+        tvAccessHome.setTextColor(tvAccess.getCurrentTextColor());
 
-        tvStatus.setText(running ? AfreeBotService.status : (enabled ? AfreeBotService.status : "Inactif"));
+        String pkg = prefs.targetPackage();
+        tvApp.setText(t("Application cible : ", "Target app: ") + (pkg.isEmpty() ? t("non choisie", "not chosen") : appLabel(pkg) + "\n" + pkg));
+
+        String shownStatus = AfreeBotService.status;
+        if (shownStatus == null || shownStatus.isEmpty() || !(running || enabled)) shownStatus = t("Inactif", "Inactive");
+        tvStatus.setText(shownStatus);
         int pc = c(running ? R.color.green : R.color.amber);
         if (pc != pillColor) {
             pillColor = pc;
             tvStatus.setTextColor(pc);
-            tvStatus.setBackground(rounded(alpha(pc, 0x22), 12, alpha(pc, 0x66), 1));
+            tvStatus.setBackground(cut(alpha(pc, 0x22), alpha(pc, 0x66), 1, 10));
         }
 
         if (running) {
@@ -739,21 +1073,36 @@ public class MainActivity extends Activity {
             tvStatLikes.setText(String.valueOf(AfreeBotService.sessionLikes));
             tvStatSwipes.setText(String.valueOf(AfreeBotService.sessionSwipes));
             tvStatTime.setText(String.format(Locale.US, "%02d:%02d", s / 60, s % 60));
-            capLikes.setText("j'aime · session");
-            capSwipes.setText("vidéos · session");
-            capTime.setText("durée");
+            capLikes.setText(t("j'aime · session", "likes · session"));
+            capSwipes.setText(t("vidéos · session", "videos · session"));
+            capTime.setText(t("durée", "time"));
         } else {
             tvStatLikes.setText(String.valueOf(prefs.totalLikes()));
             tvStatSwipes.setText(String.valueOf(prefs.totalSwipes()));
             tvStatTime.setText("--:--");
-            capLikes.setText("j'aime · total");
-            capSwipes.setText("vidéos · total");
-            capTime.setText("durée");
+            capLikes.setText(t("j'aime · total", "likes · total"));
+            capSwipes.setText(t("vidéos · total", "videos · total"));
+            capTime.setText(t("durée", "time"));
         }
-        tvCounters.setText("Total cumulé : " + prefs.totalLikes() + " j'aime · "
-                + prefs.totalSwipes() + " vidéos"
-                + (running && AfreeBotService.sessionRefreshes > 0
-                ? " · " + AfreeBotService.sessionRefreshes + " actualisation(s)" : ""));
+        if (Lang.en) {
+            tvCounters.setText("Total: " + prefs.totalLikes() + " likes · "
+                    + prefs.totalSwipes() + " videos · " + prefs.totalComments() + " comments · "
+                    + prefs.totalFollows() + " follows"
+                    + (running ? "\nSession: " + AfreeBotService.sessionLikes + " confirmed like(s)"
+                    + (AfreeBotService.sessionUnverified > 0 ? " (+" + AfreeBotService.sessionUnverified + " unverified)" : "")
+                    + " · " + AfreeBotService.sessionComments + " comment(s) · "
+                    + AfreeBotService.sessionFollows + " follow(s) · "
+                    + AfreeBotService.sessionRefreshes + " refresh(es)" : ""));
+        } else {
+            tvCounters.setText("Total cumulé : " + prefs.totalLikes() + " j'aime · "
+                    + prefs.totalSwipes() + " vidéos · " + prefs.totalComments() + " commentaires · "
+                    + prefs.totalFollows() + " suivis"
+                    + (running ? "\nSession : " + AfreeBotService.sessionLikes + " j'aime confirmé(s)"
+                    + (AfreeBotService.sessionUnverified > 0 ? " (+" + AfreeBotService.sessionUnverified + " non vérifié(s))" : "")
+                    + " · " + AfreeBotService.sessionComments + " commentaire(s) · "
+                    + AfreeBotService.sessionFollows + " suivi(s) · "
+                    + AfreeBotService.sessionRefreshes + " actualisation(s)" : ""));
+        }
         updateLicenseCard();
 
         int st = running ? 1 : 0;
@@ -765,14 +1114,12 @@ public class MainActivity extends Activity {
         if (logCard.getVisibility() == View.VISIBLE) tvLog.setText(AfreeBotService.logText());
     }
 
-    /** Style du gros bouton : vert/cyan au repos, rouge/rose quand la tache tourne. */
+    /** Gros bouton power : bleu au repos, vert avec ondes quand la tache tourne. */
     private void styleToggle(boolean running) {
-        int from = c(running ? R.color.red : R.color.green);
-        int to = c(running ? R.color.pink : R.color.cyan);
-        btnToggle.setText(running ? "DÉSACTIVER LA TÂCHE" : "ACTIVER LA TÂCHE");
-        btnToggle.setTextColor(c(running ? R.color.text : R.color.ink));
-        btnToggle.setBackground(ripple(gradient(from, to, 16), 16));
-        glow(btnToggle, from);
+        power.setOn(running);
+        tvPowerHint.setText(running ? t("TÂCHE ACTIVE · TOUCHEZ POUR ARRÊTER", "TASK ACTIVE · TAP TO STOP")
+                : t("TOUCHEZ POUR ACTIVER LA TÂCHE", "TAP TO START THE TASK"));
+        tvPowerHint.setTextColor(c(running ? R.color.green : R.color.muted));
     }
 
     // =====================================================================
@@ -781,13 +1128,13 @@ public class MainActivity extends Activity {
 
     private void onToggle() {
         if (AfreeBotService.isRunning()) {
-            AfreeBotService.stopBot("arrêt manuel");
+            AfreeBotService.stopBot(t("arrêt manuel", "manual stop"));
             refresh();
             return;
         }
         if (!license.isActive()) {
-            toast("Licence requise : entrez un jeton (ou demandez-en un sur WhatsApp)");
-            scroll.smoothScrollTo(0, 0);
+            toast(t("Licence requise : entrez un jeton (ou demandez-en un sur WhatsApp ou Telegram)", "License required: enter a token (or request one on WhatsApp or Telegram)"));
+            scroll.smoothScrollTo(0, licenseCardView != null ? licenseCardView.getTop() : 0);
             return;
         }
         if (!isServiceEnabled()) {
@@ -795,7 +1142,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (!AfreeBotService.isConnected()) {
-            toast("Le service démarre, réessayez dans un instant");
+            toast(t("Le service démarre, réessayez dans un instant", "The service is starting, try again in a moment"));
             return;
         }
         String pkg = prefs.targetPackage();
@@ -806,19 +1153,19 @@ public class MainActivity extends Activity {
         if (!saveSettings()) return;
         Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
         if (launch == null) {
-            toast("Impossible d'ouvrir cette application : choisissez-la à nouveau");
+            toast(t("Impossible d'ouvrir cette application : choisissez-la à nouveau", "Cannot open this app: choose it again"));
             return;
         }
         if (!AfreeBotService.startBot()) {
-            toast("Impossible de démarrer la tâche");
+            toast(t("Impossible de démarrer la tâche", "Cannot start the task"));
             return;
         }
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
             startActivity(launch);
         } catch (Throwable t) {
-            AfreeBotService.stopBot("ouverture d'AFree impossible");
-            toast("Ouverture d'AFree impossible");
+            AfreeBotService.stopBot(t("ouverture d'AFree impossible", "cannot open AFree"));
+            toast(t("Ouverture d'AFree impossible", "Cannot open AFree"));
         }
         refresh();
     }
@@ -837,22 +1184,28 @@ public class MainActivity extends Activity {
 
     private void showAccessibilityDialog() {
         new AlertDialog.Builder(this)
-                .setTitle("Activer l'accessibilité")
-                .setMessage("1. Ouvrez les réglages d'accessibilité.\n"
+                .setTitle(t("Activer l'accessibilité", "Enable accessibility"))
+                .setMessage(t("1. Ouvrez les réglages d'accessibilité.\n"
                         + "2. Choisissez « AfreeBot » dans les applications installées.\n"
                         + "3. Activez-le et acceptez.\n\n"
                         + "Android 13 et plus : si l'option est grisée, ouvrez « Infos de l'app », "
                         + "puis ⋮ en haut à droite → « Autoriser les paramètres restreints », "
-                        + "et recommencez.")
-                .setPositiveButton("Réglages d'accessibilité", (d, w) -> {
+                        + "et recommencez.",
+                        "1. Open the accessibility settings.\n"
+                        + "2. Choose “AfreeBot” among the installed apps.\n"
+                        + "3. Turn it on and accept.\n\n"
+                        + "Android 13 and later: if the option is greyed out, open “App info”, "
+                        + "then ⋮ at the top right → “Allow restricted settings”, "
+                        + "and try again."))
+                .setPositiveButton(t("Réglages d'accessibilité", "Accessibility settings"), (d, w) -> {
                     try {
                         startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
                     } catch (Throwable t) {
-                        toast("Ouvrez Réglages → Accessibilité");
+                        toast(t("Ouvrez Réglages → Accessibilité", "Open Settings → Accessibility"));
                     }
                 })
-                .setNeutralButton("Infos de l'app", (d, w) -> openAppInfo())
-                .setNegativeButton("Fermer", null)
+                .setNeutralButton(t("Infos de l'app", "App info"), (d, w) -> openAppInfo())
+                .setNegativeButton(t("Fermer", "Close"), null)
                 .show();
     }
 
@@ -862,7 +1215,7 @@ public class MainActivity extends Activity {
                     Uri.parse("package:" + getPackageName()));
             startActivity(i);
         } catch (Throwable t) {
-            toast("Impossible d'ouvrir les infos de l'app");
+            toast(t("Impossible d'ouvrir les infos de l'app", "Cannot open the app info"));
         }
     }
 
@@ -918,7 +1271,7 @@ public class MainActivity extends Activity {
             }
             if (n == 1) {
                 prefs.setTargetPackage(hit.pkg);
-                toast("AFree détecté : " + hit.pkg);
+                toast(t("AFree détecté : ", "AFree detected: ") + hit.pkg);
             }
         } catch (Throwable ignored) { }
     }
@@ -926,7 +1279,7 @@ public class MainActivity extends Activity {
     private void pickApp(final boolean thenStart) {
         final List<AppItem> apps = launcherApps();
         if (apps.isEmpty()) {
-            toast("Aucune application trouvée");
+            toast(t("Aucune application trouvée", "No app found"));
             return;
         }
         CharSequence[] labels = new CharSequence[apps.size()];
@@ -934,13 +1287,13 @@ public class MainActivity extends Activity {
             labels[i] = apps.get(i).label + "\n" + apps.get(i).pkg;
         }
         new AlertDialog.Builder(this)
-                .setTitle("Choisir l'application AFree")
+                .setTitle(t("Choisir l'application AFree", "Choose the AFree app"))
                 .setItems(labels, (d, which) -> {
                     prefs.setTargetPackage(apps.get(which).pkg);
                     refresh();
                     if (thenStart) onToggle();
                 })
-                .setNegativeButton("Annuler", null)
+                .setNegativeButton(t("Annuler", "Cancel"), null)
                 .show();
     }
 
@@ -950,7 +1303,7 @@ public class MainActivity extends Activity {
             ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
             return String.valueOf(pm.getApplicationLabel(ai));
         } catch (Throwable t) {
-            return pkg + " (introuvable)";
+            return pkg + t(" (introuvable)", " (not found)");
         }
     }
 
@@ -960,10 +1313,10 @@ public class MainActivity extends Activity {
 
     private void onDump() {
         if (!AfreeBotService.scheduleDump(6)) {
-            toast("Activez d'abord le service d'accessibilité");
+            toast(t("Activez d'abord le service d'accessibilité", "Enable the accessibility service first"));
             return;
         }
-        toast("Ouvrez l'écran d'AFree à analyser : dump dans 6 s");
+        toast(t("Ouvrez l'écran d'AFree à analyser : dump dans 6 s", "Open the AFree screen to analyse: dump in 6 s"));
         String pkg = prefs.targetPackage();
         if (!pkg.isEmpty()) {
             Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
@@ -977,7 +1330,7 @@ public class MainActivity extends Activity {
     private void shareDump() {
         File f = AfreeBotService.dumpFile(this);
         if (!f.exists() || f.length() == 0) {
-            toast("Aucun dump pour l'instant");
+            toast(t("Aucun dump pour l'instant", "No dump yet"));
             return;
         }
         try (InputStream in = new FileInputStream(f)) {
@@ -990,9 +1343,9 @@ public class MainActivity extends Activity {
             send.setType("text/plain");
             send.putExtra(Intent.EXTRA_SUBJECT, "AfreeBot dump");
             send.putExtra(Intent.EXTRA_TEXT, text);
-            startActivity(Intent.createChooser(send, "Partager le dump"));
+            startActivity(Intent.createChooser(send, t("Partager le dump", "Share the dump")));
         } catch (Throwable t) {
-            toast("Lecture du dump impossible");
+            toast(t("Lecture du dump impossible", "Cannot read the dump"));
         }
     }
 
@@ -1014,7 +1367,7 @@ public class MainActivity extends Activity {
 
     private boolean bad(String name, double v, double lo, double hi) {
         if (Double.isNaN(v) || v < lo || v > hi) {
-            toast(name + " : valeur entre " + fmt(lo) + " et " + fmt(hi));
+            toast(name + t(" : valeur entre ", ": value between ") + fmt(lo) + t(" et ", " and ") + fmt(hi));
             return true;
         }
         return false;
@@ -1035,27 +1388,36 @@ public class MainActivity extends Activity {
         double refX = num("refresh_x");
         double refY = num("refresh_y");
 
-        if (bad("Attente minimale", minS, 0.2, 300)) return false;
-        if (bad("Attente maximale", maxS, 0.2, 600)) return false;
+        if (bad(t("Attente minimale", "Minimum wait"), minS, 0.2, 300)) return false;
+        if (bad(t("Attente maximale", "Maximum wait"), maxS, 0.2, 600)) return false;
         if (maxS < minS) {
-            toast("L'attente maximale doit être supérieure ou égale à la minimale");
+            toast(t("L'attente maximale doit être supérieure ou égale à la minimale", "The maximum wait must be greater than or equal to the minimum"));
             return false;
         }
-        if (bad("Probabilité de j'aime", pct, 0, 100)) return false;
-        if (bad("Limite de j'aime", maxLikes, 0, 1000000)) return false;
-        if (bad("Pause toutes les N vidéos", pauseEvery, 0, 10000)) return false;
-        if (bad("Pause minimale", pauseMin, 1, 3600)) return false;
-        if (bad("Pause maximale", pauseMax, 1, 7200)) return false;
+        if (bad(t("Probabilité de j'aime", "Like probability"), pct, 0, 100)) return false;
+        if (bad(t("Limite de j'aime", "Likes limit"), maxLikes, 0, 1000000)) return false;
+        if (bad(t("Pause toutes les N vidéos", "Pause every N videos"), pauseEvery, 0, 10000)) return false;
+        if (bad(t("Pause minimale", "Minimum pause"), pauseMin, 1, 3600)) return false;
+        if (bad(t("Pause maximale", "Maximum pause"), pauseMax, 1, 7200)) return false;
         if (pauseMax < pauseMin) {
-            toast("La pause maximale doit être supérieure ou égale à la minimale");
+            toast(t("La pause maximale doit être supérieure ou égale à la minimale", "The maximum pause must be greater than or equal to the minimum"));
             return false;
         }
-        if (bad("Appuis sur Shorts", entry, 0, 3)) return false;
-        if (bad("Position X", x, 0, 100)) return false;
-        if (bad("Position Y", y, 0, 100)) return false;
-        if (bad("Actualiser après N vidéos", refAfter, 0, 1000)) return false;
-        if (bad("Actualiser : position X", refX, 0, 100)) return false;
-        if (bad("Actualiser : position Y", refY, 0, 100)) return false;
+        if (bad(t("Appuis sur Shorts", "Taps on Shorts"), entry, 0, 3)) return false;
+        if (bad(t("Position X", "X position"), x, 0, 100)) return false;
+        if (bad(t("Position Y", "Y position"), y, 0, 100)) return false;
+        if (bad(t("Actualiser après N vidéos", "Refresh after N videos"), refAfter, 0, 1000)) return false;
+        if (bad(t("Actualiser : position X", "Refresh: X position"), refX, 0, 100)) return false;
+        if (bad(t("Actualiser : position Y", "Refresh: Y position"), refY, 0, 100)) return false;
+        if (!cbTaskLike.isChecked() && !cbTaskFollow.isChecked() && !cbTaskComment.isChecked()) {
+            toast(t("Cochez au moins une tâche (j'aime, suivre ou commentaires)", "Tick at least one task (like, follow or comments)"));
+            return false;
+        }
+        if (cbTaskComment.isChecked() && !etComments.getText().toString().trim().isEmpty()
+                && TextRules.parseComments(etComments.getText().toString()).isEmpty()) {
+            toast(t("Ajoutez au moins un commentaire (une ligne = un commentaire)", "Add at least one comment (one line = one comment)"));
+            return false;
+        }
 
         prefs.saveAll(
                 (int) Math.round(minS * 1000), (int) Math.round(maxS * 1000),
@@ -1067,6 +1429,10 @@ public class MainActivity extends Activity {
         prefs.saveRefresh((int) Math.round(refAfter), (int) Math.round(refX * 10), (int) Math.round(refY * 10));
         prefs.setFastMode(cbFast.isChecked());
         prefs.setDedupe(cbDedupe.isChecked());
+        prefs.saveTasks(cbTaskLike.isChecked(), cbTaskFollow.isChecked(), cbTaskComment.isChecked(),
+                cbTaskRandom.isChecked());
+        prefs.setTaskShuffle(cbTaskShuffle.isChecked());
+        prefs.setCommentsText(etComments.getText().toString());
         return true;
     }
 
@@ -1089,6 +1455,12 @@ public class MainActivity extends Activity {
         fields.get("refresh_y").setText(fmt(Prefs.DEF_REFRESH_Y_PERMILLE / 10.0));
         cbFast.setChecked(Prefs.DEF_FAST_MODE);
         cbDedupe.setChecked(true);
-        toast("Valeurs par défaut rétablies");
+        cbTaskLike.setChecked(true);
+        cbTaskFollow.setChecked(true);
+        cbTaskComment.setChecked(true);
+        cbTaskRandom.setChecked(false);
+        cbTaskShuffle.setChecked(true);
+        etComments.setText(TextRules.defaultCommentsText());
+        toast(t("Valeurs par défaut rétablies", "Default values restored"));
     }
 }

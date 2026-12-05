@@ -11,6 +11,7 @@ import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -57,6 +58,12 @@ public class AfreeBotService extends AccessibilityService {
     private static final int PH_PROBE = 3;
     private static final int PH_REFRESH = 4;
     private static final int PH_VERIFY = 5;
+    private static final int PH_C_TYPE = 6;     // commentaires : ecriture du texte
+    private static final int PH_C_SEND = 7;     // commentaires : envoi
+    private static final int PH_C_CLOSE = 8;    // commentaires : fermeture de la feuille
+    private static final int PH_F_CLICK = 9;    // suivre : profil ouvert, bouton Suivre
+    private static final int PH_F_SCROLL = 10;  // suivre : defilement du profil
+    private static final int PH_F_BACK = 11;    // suivre : retour vers le fil
     static final int CAL_LIKE = 0;
     static final int CAL_REFRESH = 1;
     private static final int NO_MATCH = Integer.MIN_VALUE;
@@ -65,10 +72,13 @@ public class AfreeBotService extends AccessibilityService {
 
     // ---------- Etat partage avec l'interface (lu sur le thread principal) ----------
     static volatile AfreeBotService instance;
-    static volatile String status = "Inactif";
+    static volatile String status = "";
     static volatile int sessionLikes;
+    static volatile int sessionUnverified;
     static volatile int sessionSwipes;
     static volatile int sessionRefreshes;
+    static volatile int sessionComments;
+    static volatile int sessionFollows;
     static volatile long sessionStartMs;
     private static final ArrayDeque<String> LOG = new ArrayDeque<>();
 
@@ -84,7 +94,38 @@ public class AfreeBotService extends AccessibilityService {
     private int entryClicked;
     private int profileTries;
     private long lastLikeSig;
-    private boolean likePending;
+    private float probeRing;
+    private boolean planned;             // la video courante a deja son plan de taches
+    private int tasksMask;               // taches restantes sur la video courante
+    private int[] taskOrder = new int[0]; // ordre des taches de la video courante
+    private final ArrayList<String> commentBag = new ArrayList<>();
+    private int outcome;                 // 0 = neutre, 1 = une action a ete faite, 2 = tout etait deja fait
+    private int lastKind = TextRules.KIND_VIDEO;
+    private int noVideoStreak;
+    private boolean adBackTried;
+    private long lastFp;
+    private int sameFp;
+    private boolean swipedSince;
+    private long inTargetAt;
+    private long lastTapAt;
+    private int leftTries;
+    private int imeTicks;
+    private String videoHandle = "";
+    private long videoKey;
+    private long handleKey;
+    private String curComment = "";
+    private String lastComment = "";
+    private int flowTicks;
+    private int flowTries;
+    private int sendAttempts;
+    private int closeTries;
+    private boolean sendChecked;
+    private boolean followClicked;
+    private int scrollLeft;
+    private int backTries;
+    private boolean vRestoring;
+    private long vSig;
+    private boolean vPreKnown;
     private int probeState;          // 0 = rien, 1 = capture en cours, 2 = reponse recue
     private int probeToken;
     private float probeRatio;
@@ -201,9 +242,10 @@ public class AfreeBotService extends AccessibilityService {
         handler = new Handler(Looper.getMainLooper());
         prefs = new Prefs(this);
         license = new LicenseManager(this);
+        Lang.load(this);
         learner = new LikeLearner(prefs.likeStrategy());
         instance = this;
-        status = "Service prêt";
+        status = Lang.t("Service prêt", "Service ready");
         log("Service d'accessibilité connecté");
     }
 
@@ -218,16 +260,16 @@ public class AfreeBotService extends AccessibilityService {
 
     @Override
     public boolean onUnbind(Intent intent) {
-        stopInternal("service désactivé");
+        stopInternal(Lang.t("service désactivé", "service disabled"));
         hideCalibration();
         instance = null;
-        status = "Service d'accessibilité désactivé";
+        status = Lang.t("Service d'accessibilité désactivé", "Accessibility service disabled");
         return super.onUnbind(intent);
     }
 
     @Override
     public void onDestroy() {
-        stopInternal("service détruit");
+        stopInternal(Lang.t("service détruit", "service destroyed"));
         hideCalibration();
         instance = null;
         super.onDestroy();
@@ -241,11 +283,11 @@ public class AfreeBotService extends AccessibilityService {
         if (handler == null || prefs == null) return false;
         if (running) return true;
         if (prefs.targetPackage().isEmpty()) {
-            setStatus("Aucune application AFree choisie");
+            setStatus(Lang.t("Aucune application AFree choisie", "No AFree app selected"));
             return false;
         }
         if (license == null || !license.isActive()) {
-            setStatus("Licence requise ou expirée");
+            setStatus(Lang.t("Licence requise ou expirée", "License required or expired"));
             return false;
         }
         running = true;
@@ -261,7 +303,6 @@ public class AfreeBotService extends AccessibilityService {
         entryClicked = 0;
         profileTries = 0;
         lastLikeSig = 0L;
-        likePending = false;
         probeState = 0;
         probeToken++;
         lastShotAt = 0L;
@@ -272,10 +313,28 @@ public class AfreeBotService extends AccessibilityService {
         nullRoots = 0;
         gestureBusy = false;
         sessionLikes = 0;
+        sessionUnverified = 0;
         sessionSwipes = 0;
+        sessionComments = 0;
+        sessionFollows = 0;
+        planned = false;
+        tasksMask = 0;
+        taskOrder = new int[0];
+        commentBag.clear();
+        outcome = 0;
+        lastKind = TextRules.KIND_VIDEO;
+        noVideoStreak = 0;
+        adBackTried = false;
+        lastFp = 0L;
+        sameFp = 0;
+        swipedSince = false;
+        inTargetAt = SystemClock.uptimeMillis();
+        lastTapAt = 0L;
+        leftTries = 0;
+        vRestoring = false;
         sessionStartMs = SystemClock.elapsedRealtime();
         showOverlay();
-        status = "Démarrage…";
+        status = Lang.t("Démarrage…", "Starting…");
         log("Tâche activée (cible : " + prefs.targetPackage() + ")");
         handler.removeCallbacks(tick);
         handler.postDelayed(tick, 800);
@@ -288,7 +347,7 @@ public class AfreeBotService extends AccessibilityService {
         if (handler != null) handler.removeCallbacks(tick);
         hideOverlay();
         if (was) {
-            status = "Arrêté : " + why;
+            status = Lang.t("Arrêté : ", "Stopped: ") + why;
             log("Tâche arrêtée : " + why);
         }
     }
@@ -307,7 +366,7 @@ public class AfreeBotService extends AccessibilityService {
             errors++;
             log("Erreur interne : " + t.getClass().getSimpleName() + " " + t.getMessage());
             if (errors >= 8) {
-                stopInternal("trop d'erreurs internes");
+                stopInternal(Lang.t("trop d'erreurs internes", "too many internal errors"));
                 return;
             }
             next = 2000;
@@ -322,7 +381,7 @@ public class AfreeBotService extends AccessibilityService {
         if (now - licenseCheckedAt > 5000L) {
             licenseCheckedAt = now;
             if (license == null || !license.isActive()) {
-                stopInternal("licence expirée ou invalide : demandez un nouveau jeton");
+                stopInternal(Lang.t("licence expirée ou invalide : demandez un nouveau jeton", "license expired or invalid: ask for a new token"));
                 return 1000;
             }
         }
@@ -337,20 +396,20 @@ public class AfreeBotService extends AccessibilityService {
             }
         }
         if (gestureFails >= 5) {
-            stopInternal("gestes refusés (vérifiez les réglages d'accessibilité)");
+            stopInternal(Lang.t("gestes refusés (vérifiez les réglages d'accessibilité)", "gestures refused (check the accessibility settings)"));
             return 1000;
         }
 
         String target = prefs.targetPackage();
         if (target.isEmpty()) {
-            stopInternal("aucune application AFree choisie");
+            stopInternal(Lang.t("aucune application AFree choisie", "no AFree app selected"));
             return 1000;
         }
 
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) {
             nullRoots++;
-            setStatus("Écran illisible, nouvel essai…");
+            setStatus(Lang.t("Écran illisible, nouvel essai…", "Screen unreadable, retrying…"));
             return 1500;
         }
         try {
@@ -358,13 +417,62 @@ public class AfreeBotService extends AccessibilityService {
             CharSequence pkgCs = root.getPackageName();
             String pkg = pkgCs == null ? "" : pkgCs.toString();
             if (!target.equals(pkg)) {
-                setStatus("En pause : AFree n'est pas au premier plan");
-                return 1500;
+                if (TextRules.isImePackage(pkg)) {                // clavier a l'ecran : transitoire
+                    imeTicks++;
+                    if (imeTicks % 8 == 0) performGlobalAction(GLOBAL_ACTION_BACK);   // le masquer
+                    return 400;
+                }
+                return handleLeftTarget(pkg, target, now);
             }
+            inTargetAt = now;
+            leftTries = 0;
+            imeTicks = 0;
             return inApp(root);
         } finally {
             safeRecycle(root);
         }
+    }
+
+    /**
+     * AFree n'est plus au premier plan. Si on vient de toucher l'ecran (clic sur une publicite ?) ou si un
+     * navigateur / le Play Store s'est ouvert, on revient en arriere (retour systeme, puis relance d'AFree).
+     * Sinon (l'utilisateur est parti de lui-meme) : simple pause, on ne touche a rien.
+     */
+    private long handleLeftTarget(String pkg, String target, long now) {
+        boolean ours = pkg.equals(getPackageName()) || pkg.equals("com.android.systemui") || pkg.isEmpty();
+        long sinceIn = now - inTargetAt;
+        // Une application s'ouvre dans les 3,5 s qui suivent un de NOS appuis = clic sur une publicite.
+        // Un navigateur / le Play Store qui s'ouvre dans les 15 s qui suivent la sortie d'AFree aussi.
+        // Une fois le retour commence (leftTries > 0), on le poursuit. Les defilements ne comptent pas.
+        boolean suspect = !ours && (leftTries > 0 || now - lastTapAt <= 3500L
+                || (TextRules.isBrowserPackage(pkg) && sinceIn <= 15000L));
+        if (suspect && leftTries < 6) {
+            leftTries++;
+            String how;
+            boolean ok = false;
+            if (leftTries <= 3) {
+                ok = performGlobalAction(GLOBAL_ACTION_BACK);
+                how = "retour système";
+            } else {
+                how = "relance d'AFree";
+                try {
+                    Intent li = getPackageManager().getLaunchIntentForPackage(target);
+                    if (li != null) {
+                        li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(li);
+                        ok = true;
+                    }
+                } catch (Throwable t) {
+                    log("Relance d'AFree impossible : " + t.getMessage());
+                }
+            }
+            setStatus(Lang.t("Retour vers AFree…", "Going back to AFree…"));
+            log("Autre application ouverte (" + pkg + ") juste après un appui, publicité ? : "
+                    + how + " (" + (ok ? "ok" : "échec") + ", essai " + leftTries + "/6)");
+            return 1500;
+        }
+        setStatus(Lang.t("En pause : AFree n'est pas au premier plan", "Paused: AFree is not in the foreground"));
+        return 1500;
     }
 
     private long inApp(AccessibilityNodeInfo root) {
@@ -379,6 +487,12 @@ public class AfreeBotService extends AccessibilityService {
                 case PH_PROBE: return stepProbe(root);
                 case PH_REFRESH: return stepRefresh(root);
                 case PH_VERIFY: return stepVerify(root);
+                case PH_C_TYPE: return stepCommentType(root, scr);
+                case PH_C_SEND: return stepCommentSend(root, scr);
+                case PH_C_CLOSE: return stepCommentClose(root, scr);
+                case PH_F_CLICK: return stepFollowClick(root, scr);
+                case PH_F_SCROLL: return stepFollowScroll();
+                case PH_F_BACK: return stepFollowBack(scr);
                 default:       return stepSwipe();
             }
         } finally {
@@ -390,7 +504,7 @@ public class AfreeBotService extends AccessibilityService {
     private long stepEntry(AccessibilityNodeInfo root) {
         if (entryLeft <= 0) {
             phase = PH_LIKE;
-            setStatus("En cours : j'aime et défilement");
+            setStatus(Lang.t("En cours : j'aime et défilement", "Running: like and scroll"));
             return 600;
         }
         Found f = find(root, shortsMatcher());
@@ -398,12 +512,12 @@ public class AfreeBotService extends AccessibilityService {
             log("Onglet Shorts déjà touché : on continue");
             entryLeft = 0;
             phase = PH_LIKE;
-            setStatus("En cours : j'aime et défilement");
+            setStatus(Lang.t("En cours : j'aime et défilement", "Running: like and scroll"));
             return 600;
         }
         if (f == null) {
             entryWait++;
-            setStatus("Recherche de l'onglet Shorts… (" + entryWait + "/12)");
+            setStatus(Lang.t("Recherche de l'onglet Shorts… (", "Looking for the Shorts tab… (") + entryWait + "/12)");
             if (entryWait >= 12) {
                 log("Onglet Shorts introuvable : on continue sans");
                 entryLeft = 0;
@@ -419,34 +533,180 @@ public class AfreeBotService extends AccessibilityService {
         return 1800;
     }
 
-    private static final float LIKED_RATIO = 0.35f;   // >= 35 % d'orange dans le coeur = deja aime
+    private float likedThreshold() {
+        return TextRules.likedThreshold(prefs.likedRefPermille() / 1000f);
+    }
 
     private boolean canProbe() {
         return Build.VERSION.SDK_INT >= 30 && !shotDisabled;
     }
 
+    /** Pseudo et legende de la video affichee : sert a la memoire des commentaires / suivis. */
+    private void captureVideoIdentity(Screen s) {
+        String handle = "";
+        StringBuilder cap = new StringBuilder();
+        for (Item it : s.items) {
+            int cx = it.b.centerX();
+            int cy = it.b.centerY();
+            if (cx >= s.w * 0.72 || cy <= s.h * 0.50 || cy >= s.h * 0.90) continue;
+            if (it.t.startsWith("@") && it.t.length() >= 3) {
+                if (handle.isEmpty()) handle = it.t;
+            } else {
+                cap.append(it.t).append('|');
+            }
+        }
+        videoHandle = handle;
+        handleKey = TextRules.keyOf(handle);
+        videoKey = handle.isEmpty() ? 0L : TextRules.keyOf(handle + "|" + cap);
+    }
+
+    private int classifyScreen(Screen s, boolean likeNode) {
+        int n = s.items.size();
+        String[] tx = new String[n];
+        int[] cx = new int[n];
+        int[] cy = new int[n];
+        for (int i = 0; i < n; i++) {
+            Item it = s.items.get(i);
+            tx[i] = it.t;
+            cx[i] = it.b.centerX();
+            cy[i] = it.b.centerY();
+        }
+        return TextRules.classifyScreen(TextRules.isAdScreen(s.texts), likeNode,
+                TextRules.videoEvidence(tx, cx, cy, s.w, s.h), s.colIcons.size());
+    }
+
+    private long fingerprintOf(Screen s) {
+        int n = s.items.size();
+        String[] tx = new String[n];
+        int[] cy = new int[n];
+        for (int i = 0; i < n; i++) {
+            tx[i] = s.items.get(i).t;
+            cy[i] = s.items.get(i).b.centerY();
+        }
+        return TextRules.screenFingerprint(tx, cy, s.h);
+    }
+
+    /**
+     * Distribue le travail sur la video courante : (1) on verifie qu'il s'agit bien d'une publication
+     * video (sinon aucun clic : publicite / fil vide), (2) j'aime, (3) commentaires, (4) suivre, (5) suivante.
+     */
     private long stepLike(AccessibilityNodeInfo root, Screen scr) {
         int max = prefs.maxLikes();
         if (max > 0 && sessionLikes >= max) {
-            stopInternal("limite de " + max + " j'aime atteinte");
+            stopInternal(Lang.en ? "limit of " + max + " likes reached" : "limite de " + max + " j'aime atteinte");
             return 1000;
         }
-        boolean probing = canProbe();
-        if (probing) {
-            // Android limite les captures d'ecran (~1 toutes les 333 ms)
-            long wait = 450 - (SystemClock.uptimeMillis() - lastShotAt);
-            if (wait > 0) return wait + 20;
-        }
-        boolean skipped = false;
-        if (rnd.nextInt(100) < prefs.likePercent()) {
-            long sig = prefs.dedupe() ? signatureOf(scr) : 0L;
-            if (probing && startProbe(root, sig)) {
-                phase = PH_PROBE;
-                return 120;
+        if (!planned) {
+            Targets t0 = findTargets(root);
+            boolean likeNode = t0.node != null;
+            releaseTargets(t0);
+            lastKind = classifyScreen(scr, likeNode);
+            long fp = fingerprintOf(scr);
+            if (swipedSince && fp != 0L && fp == lastFp) sameFp++; else sameFp = 0;
+            lastFp = fp;
+            swipedSince = false;
+            if (TextRules.feedStuck(sameFp)) {
+                sameFp = 0;
+                log("Fin du fil : le défilement ne change plus l'écran, on actualise");
+                phase = PH_REFRESH;
+                return 250;
             }
-            skipped = doLike(root, sig, -1f);
+            if (lastKind != TextRules.KIND_VIDEO) return stepNoVideo();
+            noVideoStreak = 0;
+            adBackTried = false;
+            captureVideoIdentity(scr);
+            tasksMask = TextRules.planTasks(prefs.taskLike(), prefs.taskFollow(), prefs.taskComment(),
+                    prefs.taskRandom(), rnd);
+            taskOrder = TextRules.orderTasks(tasksMask, prefs.taskShuffle(), rnd);
+            planned = true;
+            outcome = 0;
+            if (prefs.taskRandom() || tasksMask != TextRules.T_LIKE) {
+                log("Tâches de cette vidéo : " + taskNames(tasksMask)
+                        + (videoHandle.isEmpty() ? "" : " (" + videoHandle + ")"));
+            }
+            setStatus(Lang.t("En cours : ", "Running: ") + taskNames(tasksMask));
         }
-        return afterLike(skipped);
+        int next = TextRules.nextTask(taskOrder, tasksMask);
+        if (next == TextRules.T_LIKE) {
+            boolean probing = canProbe();
+            if (probing) {
+                // Android limite les captures d'ecran (~1 toutes les 333 ms)
+                long wait = 450 - (SystemClock.uptimeMillis() - lastShotAt);
+                if (wait > 0) return wait + 20;
+            }
+            tasksMask &= ~TextRules.T_LIKE;
+            boolean skipped = false;
+            if (rnd.nextInt(100) < prefs.likePercent()) {
+                long sig = prefs.dedupe() ? signatureOf(scr) : 0L;
+                if (probing && startProbe(root, sig)) {
+                    phase = PH_PROBE;
+                    return 120;
+                }
+                skipped = doLike(root, sig, -1f);
+            }
+            return afterLike(skipped);
+        
+        }
+        if (next == TextRules.T_COMMENT) {
+            tasksMask &= ~TextRules.T_COMMENT;
+            return startComment(root, scr);
+        }
+        if (next == TextRules.T_FOLLOW) {
+            tasksMask &= ~TextRules.T_FOLLOW;
+            return startFollow(root);
+        }
+        return finishVideo();
+    }
+
+    private static String taskNames(int mask) {
+        StringBuilder b = new StringBuilder();
+        if ((mask & TextRules.T_LIKE) != 0) b.append(Lang.t("j'aime", "like"));
+        if ((mask & TextRules.T_COMMENT) != 0) b.append(b.length() > 0 ? " + " : "").append(Lang.t("commentaire", "comment"));
+        if ((mask & TextRules.T_FOLLOW) != 0) b.append(b.length() > 0 ? " + " : "").append(Lang.t("suivre", "follow"));
+        return b.length() == 0 ? Lang.t("défilement", "scrolling") : b.toString();
+    }
+
+    /** Aucune publication video a l'ecran (publicite, fil vide) : JAMAIS de clic, on defile. */
+    private long stepNoVideo() {
+        noVideoStreak++;
+        boolean ad = lastKind == TextRules.KIND_AD;
+        setStatus(ad ? Lang.t("Publicité détectée : aucun clic", "Ad detected: no click")
+                : Lang.t("Pas de publication vidéo : aucun clic", "No video post: no click"));
+        log((ad ? "Publicité" : "Écran sans vidéo (ni ❤, ni commentaires)")
+                + " : aucun clic, on défile (" + noVideoStreak + ")");
+        if (!ad && noVideoStreak >= 4) {
+            noVideoStreak = 0;
+            log("Toujours pas de vidéo : on actualise le fil");
+            phase = PH_REFRESH;
+            return 300;
+        }
+        if (ad && noVideoStreak >= 3 && !adBackTried) {
+            adBackTried = true;
+            lastTapAt = SystemClock.uptimeMillis();
+            boolean ok = performGlobalAction(GLOBAL_ACTION_BACK);
+            log("Publicité qui reste : retour système (" + (ok ? "ok" : "échec") + ")");
+            return 1500;
+        }
+        phase = PH_SWIPE;
+        return ad ? 900 : 500;
+    }
+
+    /** Fin du travail sur une video : actualiser si tout est deja fait depuis N videos, sinon suivante. */
+    private long finishVideo() {
+        if (outcome == 1) {
+            consecSkipped = 0;
+            refreshStreak = 0;
+        } else if (outcome == 2) {
+            consecSkipped++;
+            log("Vidéo déjà traitée (" + consecSkipped + " d'affilée)");
+        }
+        planned = false;
+        if (TextRules.shouldRefresh(prefs.refreshAfter(), consecSkipped)) {
+            phase = PH_REFRESH;
+            return 250;
+        }
+        phase = PH_SWIPE;
+        return 120;
     }
 
     /** Lance la lecture de la couleur du coeur (asynchrone). false = indisponible. */
@@ -485,9 +745,10 @@ public class AfreeBotService extends AccessibilityService {
         probeSig = sig;
         try {
             ScreenProbe.orangeRatioAt(this, cx, cy, rad, new ScreenProbe.Callback() {
-                @Override public void done(float ratio) {
+                @Override public void done(float center, float ring) {
                     if (token != probeToken) return;
-                    probeRatio = ratio;
+                    probeRing = ring;
+                    probeRatio = TextRules.effectiveRatio(center, ring);
                     probeState = 2;
                 }
             });
@@ -512,8 +773,14 @@ public class AfreeBotService extends AccessibilityService {
         float ratio = -1f;
         if (probeState == 2) {
             ratio = probeRatio;
-            if (ratio < 0f) registerShotFailure("illisible");
-            else shotFails = 0;
+            if (ratio == TextRules.RATIO_AMBIGUOUS) {
+                log("Couleur ambiguë (fond orange autour du bouton) : on vérifiera après l'appui");
+                ratio = -1f;
+            } else if (ratio < 0f) {
+                registerShotFailure("illisible");
+            } else {
+                shotFails = 0;
+            }
         }
         probeState = 0;
         boolean skipped = doLike(root, probeSig, ratio);
@@ -530,63 +797,62 @@ public class AfreeBotService extends AccessibilityService {
     }
 
     /**
-     * Donne (ou non) le j'aime. ratio = part d'orange du coeur : >= 35 % = deja aime,
-     * 0..35 % = pas aime, -1 = inconnu (on se fie au texte et a la memoire des videos).
-     * Retourne true si rien n'a ete touche (deja aime / doublon).
+     * Donne (ou non) le j'aime. ratio = part d'orange du coeur (>= seuil = deja aime), -1 = inconnu
+     * (on se fie alors au texte, a la memoire des videos, et surtout a la verification APRES l'appui :
+     * si l'appui a retire un j'aime, il est remis aussitot). Retourne true si rien n'a ete touche.
+     * Le compteur n'est JAMAIS augmente ici : seulement apres verification (stepVerify).
      */
     private boolean doLike(AccessibilityNodeInfo root, long sig, float ratio) {
-        if (ratio >= LIKED_RATIO) {
+        float thr = likedThreshold();
+        if (ratio >= thr) {
             if (sig != 0L) prefs.markSeen(sig);
-            consecSkipped++;
-            log("Cœur déjà orange : on ne touche pas (" + consecSkipped + " d'affilée)");
+            if (outcome != 1) outcome = 2;
+            log("Cœur déjà orange (" + pct(ratio) + ") : on ne touche pas");
             return true;
         }
         if (ratio < 0f && sig != 0L && prefs.hasSeen(sig)) {
             // Un 2e appui retirerait le j'aime
-            consecSkipped++;
-            log("Vidéo déjà traitée : pas de j'aime (doublon, " + consecSkipped + " d'affilée)");
+            if (outcome != 1) outcome = 2;
+            log("Vidéo déjà traitée : pas de j'aime (doublon)");
             return true;
         }
         Targets t = findTargets(root);
         if (t.node != null && t.node.checked) {
-            consecSkipped++;
+            if (outcome != 1) outcome = 2;
             if (sig != 0L) prefs.markSeen(sig);
-            log("Déjà aimé : on ne touche pas " + t.node.info + " (" + consecSkipped + " d'affilée)");
+            log("Déjà aimé : on ne touche pas " + t.node.info);
             releaseTargets(t);
             return true;
         }
         int[] hp = heartPoint(t);
         int strat = learner.choose(applicability(t));
-        boolean verify = learner.wantsVerification();
-        long countBefore = verify ? currentLikeCount() : -1L;
+        long countBefore = currentLikeCount();
         int stateBefore = (t.node != null && t.node.checkable) ? (t.node.checked ? 1 : 0) : -1;
         StringBuilder how = new StringBuilder();
         boolean liked = doStrategy(strat, t, how);
         releaseTargets(t);
         if (!liked && strat != LikeLearner.LEGACY && !prefs.coordFallback()) {
-            setStatus("Bouton j'aime introuvable");
+            setStatus(Lang.t("Bouton j'aime introuvable", "Like button not found"));
         }
         if (liked) {
-            consecSkipped = 0;
-            refreshStreak = 0;
-            sessionLikes++;
-            prefs.addLikes(1);
-            if (sig != 0L) prefs.markSeen(sig);
             lastLikeSig = sig;
-            likePending = true;
-            setStatus("En cours : j'aime et défilement");
-            log("J'aime #" + sessionLikes + " via " + how);
-            if (verify) {
-                vPending = true;
-                vStrategy = strat;
-                vCountBefore = countBefore;
-                vStateBefore = stateBefore;
-                vRatioBefore = ratio;
-                vRatioAfter = -1f;
-                vStage = 0;
-                vX = hp[0];
-                vY = hp[1];
-            }
+            log("Appui j'aime via " + how + " : vérification…");
+            // Vérification à CHAQUE appui : seule façon d'avoir un compteur exact et de ne jamais
+            // laisser un j'aime retiré par erreur.
+            vPending = true;
+            vRestoring = false;
+            vStrategy = strat;
+            vSig = sig;
+            vCountBefore = countBefore;
+            vStateBefore = stateBefore;
+            vRatioBefore = ratio;
+            vRatioAfter = -1f;
+            vPreKnown = ratio >= 0f || stateBefore >= 0;
+            vStage = 0;
+            vX = hp[0];
+            vY = hp[1];
+        } else {
+            log("Appui j'aime impossible (" + how + ")");
         }
         return false;
     }
@@ -700,13 +966,13 @@ public class AfreeBotService extends AccessibilityService {
 
     /**
      * Apres un appui : le j'aime a-t-il vraiment ete pris en compte ?
-     * Preuves utilisees (la premiere disponible, ou leur accord) : couleur du coeur apres l'appui
-     * (Android 11+), etat coche du bouton, compteur de j'aime. Jamais de nouvel appui "pour voir" :
-     * un 2e appui retirerait le j'aime.
+     * Preuves (leur accord) : couleur du coeur avant/apres (Android 11+), etat coche du bouton, compteur de
+     * j'aime. Si l'appui a RETIRE un j'aime existant, on le remet aussitot (un seul essai) et la video est
+     * comptee comme "deja aimee", pas comme un j'aime. Jamais de nouvel appui "pour voir".
      */
     private long stepVerify(AccessibilityNodeInfo root) {
         long now = SystemClock.uptimeMillis();
-        if (vStage == 0 && vRatioBefore >= 0f && canProbe()) {
+        if (vStage == 0 && canProbe()) {
             long wait = 450 - (now - lastShotAt);
             if (wait > 0) return wait + 20;
             if (launchProbe(vX, vY, 0L)) {
@@ -724,7 +990,8 @@ public class AfreeBotService extends AccessibilityService {
             } else if (probeState == 2) {
                 vRatioAfter = probeRatio;
                 probeState = 0;
-                if (vRatioAfter < 0f) registerShotFailure("illisible");
+                if (vRatioAfter == TextRules.RATIO_AMBIGUOUS) vRatioAfter = -1f;
+                else if (vRatioAfter < 0f) registerShotFailure("illisible");
                 else shotFails = 0;
             }
         }
@@ -739,32 +1006,73 @@ public class AfreeBotService extends AccessibilityService {
             if (f2 != null && f2.checkable) stateAfter = f2.checked ? 1 : 0;
             release(f2);
         }
-        int byColor = TextRules.ratioOutcome(vRatioBefore, vRatioAfter);
+        float thr = likedThreshold();
+        int byColor = TextRules.ratioOutcome(vRatioBefore, vRatioAfter, thr);
         int byCount = TextRules.likeOutcome(vCountBefore, after, vStateBefore, stateAfter);
         int out = TextRules.mergeOutcome(byColor, byCount);
-        learner.report(vStrategy, out);
-        prefs.setLikeStrategy(learner.locked());
         String name = LikeLearner.name(vStrategy);
         String proof = "couleur " + pct(vRatioBefore) + " → " + pct(vRatioAfter)
                 + ", compteur " + vCountBefore + " → " + after;
+
+        if (vRestoring) {
+            vRestoring = false;
+            if (out == TextRules.OUT_LIKED) {
+                log("J'aime remis en place (" + proof + ")");
+                prefs.learnLikedRef(vRatioAfter);
+            } else {
+                log("Remise du j'aime non confirmée (" + proof + ")");
+            }
+            phase = PH_LIKE;
+            return randomDelayMs();
+        }
+
+        learner.report(vStrategy, out);
+        prefs.setLikeStrategy(learner.locked());
         if (out == TextRules.OUT_LIKED) {
-            log("J'aime confirmé (" + name + " ; " + proof + ")");
+            sessionLikes++;
+            prefs.addLikes(1);
+            outcome = 1;
+            refreshStreak = 0;
+            if (vSig != 0L) prefs.markSeen(vSig);
+            prefs.learnLikedRef(vRatioAfter);
+            log("J'aime confirmé #" + sessionLikes + " (" + name + " ; " + proof + ")");
         } else if (out == TextRules.OUT_UNLIKED) {
-            log("Un j'aime existant avait été retiré (" + name + ") : on le remet");
+            // La video etait DEJA aimee : notre appui l'a retiree. On la remet, sans compter de j'aime.
+            if (outcome != 1) outcome = 2;
+            if (vSig != 0L) prefs.markSeen(vSig);
+            prefs.learnLikedRef(vRatioBefore);
+            log("Vidéo déjà aimée : le j'aime retiré par erreur est remis (" + name + " ; " + proof + ")");
             Targets t = findTargets(root);
             boolean[] app = applicability(t);
             int st = app[vStrategy] ? vStrategy : learner.choose(app);
-            doStrategy(st, t, new StringBuilder());
+            boolean ok = doStrategy(st, t, new StringBuilder());
             releaseTargets(t);
+            if (ok) {
+                vPending = true;
+                vRestoring = true;
+                vStateBefore = stateAfter;
+                vCountBefore = after;
+                vRatioBefore = vRatioAfter;
+                vRatioAfter = -1f;
+                vStage = 0;
+                phase = PH_VERIFY;
+                return 650;
+            }
+            log("Remise du j'aime impossible (geste refusé)");
         } else if (out == TextRules.OUT_NO_EFFECT) {
-            if (sessionLikes > 0) sessionLikes--;
-            prefs.addLikes(-1);
-            if (lastLikeSig != 0L) prefs.forgetSeen(lastLikeSig);
-            log("J'aime sans effet (" + name + " ; " + proof + ") : autre méthode au prochain essai");
+            if (vSig != 0L) prefs.forgetSeen(vSig);
+            log("J'aime sans effet (" + name + " ; " + proof + ") : non compté, autre méthode au prochain essai");
         } else {
-            log("J'aime envoyé, non vérifiable (" + name + " ; " + proof + ")");
+            // Aucune preuve (couleur / compteur / etat illisibles) : on NE l'ajoute PAS au compteur de j'aime
+            // confirmes (il serait faux si l'appui n'a rien fait). Compteur separe "non verifies".
+            sessionUnverified++;
+            outcome = 1;
+            refreshStreak = 0;
+            if (vSig != 0L) prefs.markSeen(vSig);
+            log("J'aime envoyé, non vérifiable, non compté (" + name + " ; " + proof + ")"
+                    + (vPreKnown ? "" : " : état d'avant inconnu"));
         }
-        phase = PH_SWIPE;
+        phase = PH_LIKE;
         return randomDelayMs();
     }
 
@@ -772,19 +1080,15 @@ public class AfreeBotService extends AccessibilityService {
         return r < 0f ? "?" : Math.round(r * 100f) + "%";
     }
 
-    /** Apres le traitement d'une video : actualiser le fil, ou defiler vers la suivante. */
+    /** Apres le traitement du j'aime : verification, puis taches suivantes (commentaires, suivre) ou video suivante. */
     private long afterLike(boolean skipped) {
         if (vPending) {
             phase = PH_VERIFY;
             return 650;
         }
-        if (skipped && TextRules.shouldRefresh(prefs.refreshAfter(), consecSkipped)) {
-            phase = PH_REFRESH;
-            return 250;
-        }
-        phase = PH_SWIPE;
+        phase = PH_LIKE;
         long d = randomDelayMs();
-        return skipped ? Math.min(d, 1200L) : d;
+        return skipped ? Math.min(d, 600L) : d;
     }
 
     /** Bouton d'actualisation : tout en haut de l'ecran, a droite. */
@@ -813,6 +1117,10 @@ public class AfreeBotService extends AccessibilityService {
         if (f != null) {
             ok = click(f);
             how = "bouton " + f.info;
+        } else if (lastKind == TextRules.KIND_AD) {
+            // Jamais de clic aux coordonnees sur une publicite : ce serait cliquer dessus
+            ok = false;
+            how = "publicité à l'écran : pas de clic aux coordonnées";
         } else {
             int x = clampInt(Math.round(sc[0] * prefs.refreshXPermille() / 1000f), 1, sc[0] - 1);
             int y = clampInt(Math.round(sc[1] * prefs.refreshYPermille() / 1000f), 1, sc[1] - 1);
@@ -823,12 +1131,17 @@ public class AfreeBotService extends AccessibilityService {
         int before = consecSkipped;
         consecSkipped = 0;
         refreshStreak++;
-        likePending = false;
+        planned = false;
+        tasksMask = 0;
+        noVideoStreak = 0;
+        sameFp = 0;
+        lastFp = 0L;
+        swipedSince = false;
         phase = PH_LIKE;
         if (ok) {
             sessionRefreshes++;
-            setStatus("Actualisation du fil…");
-            log("Actualisation #" + sessionRefreshes + " après " + before + " vidéos déjà aimées (" + how + ")");
+            setStatus(Lang.t("Actualisation du fil…", "Refreshing the feed…"));
+            log("Actualisation #" + sessionRefreshes + " (" + before + " vidéos déjà traitées d'affilée) (" + how + ")");
         } else {
             log("Actualisation échouée (" + how + ")");
         }
@@ -844,8 +1157,10 @@ public class AfreeBotService extends AccessibilityService {
     private long stepSwipe() {
         if (!swipeUp()) return 800;
         sessionSwipes++;
-        likePending = false;
         prefs.addSwipes(1);
+        planned = false;
+        tasksMask = 0;
+        swipedSince = true;
         phase = PH_LIKE;
         long settle = prefs.fastMode() ? 400 + rnd.nextInt(250) : 1200 + rnd.nextInt(600);
         int pe = prefs.pauseEvery();
@@ -853,7 +1168,7 @@ public class AfreeBotService extends AccessibilityService {
             int lo = prefs.pauseMinS();
             int hi = prefs.pauseMaxS();
             int sec = lo + rnd.nextInt(hi - lo + 1);
-            setStatus("Pause de " + sec + " s");
+            setStatus(Lang.t("Pause de ", "Pause of ") + sec + " s");
             log("Pause de " + sec + " s après " + sessionSwipes + " vidéos");
             return settle + sec * 1000L;
         }
@@ -864,6 +1179,481 @@ public class AfreeBotService extends AccessibilityService {
         int lo = prefs.minDelayMs();
         int hi = prefs.maxDelayMs();
         return lo + rnd.nextInt(hi - lo + 1);
+    }
+
+    // =====================================================================
+    //  Tache "commentaires" : ouvrir, ecrire un exemple au hasard, envoyer, fermer
+    // =====================================================================
+
+    private boolean inCommentFlow() {
+        return phase == PH_C_TYPE || phase == PH_C_SEND || phase == PH_C_CLOSE;
+    }
+
+    private boolean inFollowFlow() {
+        return phase == PH_F_CLICK || phase == PH_F_SCROLL || phase == PH_F_BACK;
+    }
+
+    /** La feuille de commentaires est ouverte (champ "Write a comment...", message vide, ou titre). */
+    private boolean sheetOpen(Screen sc) {
+        return sc.titleBounds != null || TextRules.isCommentSheet(sc.texts);
+    }
+
+    private long startComment(AccessibilityNodeInfo root, Screen scr) {
+        if (videoKey != 0L && prefs.hasCommented(videoKey)) {
+            if (outcome != 1) outcome = 2;
+            log("Vidéo déjà commentée : on passe");
+            phase = PH_LIKE;
+            return 150;
+        }
+        if (commentBag.isEmpty()) commentBag.addAll(TextRules.refillBag(prefs.comments(), rnd, lastComment));
+        curComment = commentBag.isEmpty() ? "" : commentBag.remove(0);
+        flowTicks = 0;
+        flowTries = 0;
+        sendAttempts = 0;
+        closeTries = 0;
+        sendChecked = false;
+        int[] sc = screen();
+        boolean ok = false;
+        String how = "";
+        Found f = find(root, commentMatcher(sc[0], sc[1]));
+        if (f != null) {
+            ok = click(f);
+            how = "bouton " + f.info;
+            release(f);
+        }
+        if (!ok) {
+            ArrayList<Rect> ic = new ArrayList<>(scr.colIcons);
+            Collections.sort(ic, new Comparator<Rect>() {
+                @Override public int compare(Rect a, Rect b) { return a.top < b.top ? -1 : (a.top > b.top ? 1 : 0); }
+            });
+            Item c2 = secondCounter(scr);
+            if (c2 != null) {
+                // l'icone des commentaires est ~4 % de la hauteur au-dessus de son compteur
+                float ty = c2.b.centerY() - sc[1] * 0.04f;
+                Rect best = null;
+                for (Rect r : ic) {
+                    if (Math.abs(r.centerY() - ty) < sc[1] * 0.04f
+                            && (best == null || Math.abs(r.centerY() - ty) < Math.abs(best.centerY() - ty))) best = r;
+                }
+                if (best != null) {
+                    ok = tap(best.centerX(), best.centerY());
+                    how = "icône au-dessus du 2e compteur";
+                } else {
+                    ok = tap(c2.b.centerX(), ty);
+                    how = "au-dessus du 2e compteur";
+                }
+            } else if (ic.size() >= 3) {
+                // coeur, commentaires, partage... : la 2e icone (seulement si on voit bien la colonne)
+                ok = tap(ic.get(1).centerX(), ic.get(1).centerY());
+                how = "2e icône de la colonne de droite";
+            }
+        }
+        if (!ok && prefs.coordFallback()) {
+            ok = tap(sc[0] * 0.913f, sc[1] * 0.565f);
+            how = "coordonnées";
+        }
+        log("Commentaires : ouverture (" + how + ", " + (ok ? "ok" : "échec") + ")");
+        if (!ok) {
+            phase = PH_LIKE;
+            return 300;
+        }
+        phase = PH_C_TYPE;
+        return 1300;
+    }
+
+    /** 2e nombre (de haut en bas) de la colonne de droite = compteur de commentaires. */
+    private Item secondCounter(Screen scr) {
+        ArrayList<Item> l = new ArrayList<>();
+        for (Item it : scr.items) {
+            if (it.b.centerX() > scr.w * 0.78 && it.b.centerY() > scr.h * 0.22 && it.b.centerY() < scr.h * 0.85
+                    && TextRules.parseCount(it.t) >= 0) l.add(it);
+        }
+        Collections.sort(l, new Comparator<Item>() {
+            @Override public int compare(Item a, Item b) {
+                return a.b.centerY() < b.b.centerY() ? -1 : (a.b.centerY() > b.b.centerY() ? 1 : 0);
+            }
+        });
+        return l.size() >= 2 ? l.get(1) : null;
+    }
+
+    private Matcher commentMatcher(final int screenW, final int screenH) {
+        return new Matcher() {
+            @Override public int score(AccessibilityNodeInfo n, Rect b) {
+                String d = TextRules.norm(n.getContentDescription());
+                String t = TextRules.norm(n.getText());
+                boolean hit = (d.length() > 0 && d.length() <= 30 && (d.contains("comment") || d.contains("kevitra")))
+                        || (t.length() > 0 && t.length() <= 30 && (t.contains("comment") || t.contains("kevitra")));
+                if (!hit) return NO_MATCH;
+                if (b.centerX() <= screenW * 0.70 || b.centerY() <= screenH * 0.22
+                        || b.centerY() >= screenH * 0.85) return NO_MATCH;
+                return n.isClickable() ? 200 : 100;
+            }
+        };
+    }
+
+    private Matcher hintMatcher() {
+        return new Matcher() {
+            @Override public int score(AccessibilityNodeInfo n, Rect b) {
+                String t = TextRules.norm(n.getText());
+                String d = TextRules.norm(n.getContentDescription());
+                String h = Build.VERSION.SDK_INT >= 26 ? TextRules.norm(n.getHintText()) : "";
+                java.util.ArrayList<String> l = new java.util.ArrayList<>();
+                l.add(t);
+                l.add(d);
+                l.add(h);
+                return TextRules.isCommentSheet(l) ? 100 : NO_MATCH;
+            }
+        };
+    }
+
+    private Matcher sendMatcher(final int screenW, final int screenH, final Rect input) {
+        return new Matcher() {
+            @Override public int score(AccessibilityNodeInfo n, Rect b) {
+                String d = TextRules.norm(n.getContentDescription());
+                String t = TextRules.norm(n.getText());
+                if ((TextRules.isSendLabel(d) || TextRules.isSendLabel(t)) && b.centerY() > screenH * 0.5) {
+                    return 1000 + b.centerX() / 10;
+                }
+                if (input != null && n.isClickable() && Math.abs(b.centerY() - input.centerY()) < screenH * 0.05
+                        && b.centerX() > input.centerX() && b.centerX() > screenW * 0.70
+                        && b.width() <= screenW * 0.25 && b.height() <= screenW * 0.25) {
+                    return 500 + b.centerX() / 10;
+                }
+                return NO_MATCH;
+            }
+        };
+    }
+
+    private AccessibilityNodeInfo findInputNode(AccessibilityNodeInfo root) {
+        AccessibilityNodeInfo[] best = new AccessibilityNodeInfo[1];
+        int[] bestY = {-1};
+        walkInput(root, 0, best, bestY, new int[]{0});
+        return best[0];
+    }
+
+    private void walkInput(AccessibilityNodeInfo n, int depth, AccessibilityNodeInfo[] best,
+                           int[] bestY, int[] counter) {
+        if (n == null || depth > MAX_DEPTH || counter[0] >= MAX_NODES) return;
+        counter[0]++;
+        boolean editable = n.isEditable()
+                || String.valueOf(n.getClassName()).toLowerCase(Locale.ROOT).contains("edittext");
+        if (editable && n.isVisibleToUser()) {
+            Rect b = new Rect();
+            n.getBoundsInScreen(b);
+            if (b.width() > 0 && b.height() > 0 && b.centerY() > bestY[0]) {
+                bestY[0] = b.centerY();
+                safeRecycle(best[0]);
+                best[0] = copyNode(n);
+            }
+        }
+        int cc = n.getChildCount();
+        for (int i = 0; i < cc; i++) {
+            AccessibilityNodeInfo c = n.getChild(i);
+            if (c == null) continue;
+            try {
+                walkInput(c, depth + 1, best, bestY, counter);
+            } finally {
+                safeRecycle(c);
+            }
+        }
+    }
+
+    /** Ecrit le texte dans le champ : saisie directe, sinon focus puis saisie, sinon coller. */
+    private boolean setText(AccessibilityNodeInfo n, String text) {
+        try {
+            Bundle args = new Bundle();
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+            if (n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return true;
+            n.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+            n.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            if (n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return true;
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("afreebot-comment", text));
+                n.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+                return n.performAction(AccessibilityNodeInfo.ACTION_PASTE);
+            }
+        } catch (Throwable t) {
+            log("Saisie du commentaire : " + t.getClass().getSimpleName());
+        }
+        return false;
+    }
+
+    private long stepCommentType(AccessibilityNodeInfo root, Screen scr) {
+        flowTicks++;
+        if (!sheetOpen(scr)) {
+            if (flowTicks > 6) {
+                log("Feuille de commentaires introuvable : tâche abandonnée");
+                phase = PH_LIKE;
+                return 300;
+            }
+            return 700;
+        }
+        AccessibilityNodeInfo in = findInputNode(root);
+        boolean ok = false;
+        if (in != null) {
+            ok = setText(in, curComment);
+            safeRecycle(in);
+        }
+        if (!ok) {
+            flowTries++;
+            if (flowTries == 1) {
+                // donne le focus au champ par un appui, puis on reessaie
+                Found h = find(root, hintMatcher());
+                if (h != null) {
+                    tap(h.bounds.centerX(), h.bounds.centerY());
+                    release(h);
+                } else {
+                    tap(scr.w * 0.30f, scr.h * 0.91f);
+                }
+                return 800;
+            }
+            if (flowTries < 3) return 700;
+            log("Impossible d'écrire le commentaire dans le champ : abandon");
+            sendAttempts = 0;
+            sendChecked = true;
+            closeTries = 0;
+            phase = PH_C_CLOSE;
+            return 300;
+        }
+        log("Commentaire saisi : « " + TextRules.clip(curComment, 40) + " »");
+        flowTries = 0;
+        phase = PH_C_SEND;
+        return 700;
+    }
+
+    private long stepCommentSend(AccessibilityNodeInfo root, Screen scr) {
+        AccessibilityNodeInfo in = findInputNode(root);
+        Rect ib = null;
+        if (in != null) {
+            ib = new Rect();
+            in.getBoundsInScreen(ib);
+            safeRecycle(in);
+        }
+        boolean ok;
+        String how;
+        Found f = find(root, sendMatcher(scr.w, scr.h, ib));
+        if (f != null) {
+            ok = click(f);
+            how = "bouton " + f.info;
+            release(f);
+        } else {
+            float y = ib != null ? ib.centerY() : scr.h * 0.91f;
+            ok = tap(scr.w * 0.85f, y);
+            how = "coordonnées";
+        }
+        sendAttempts++;
+        sendChecked = false;
+        closeTries = 0;
+        log("Envoi du commentaire (" + how + ", " + (ok ? "ok" : "échec") + ")");
+        phase = PH_C_CLOSE;
+        return 1100;
+    }
+
+    private void commentSent() {
+        sessionComments++;
+        prefs.addComments(1);
+        if (videoKey != 0L) prefs.markCommented(videoKey);
+        lastComment = curComment;
+        outcome = 1;
+        log("Commentaire envoyé #" + sessionComments + " : « " + TextRules.clip(curComment, 40) + " »");
+    }
+
+    private long stepCommentClose(AccessibilityNodeInfo root, Screen scr) {
+        boolean sheet = sheetOpen(scr);
+        if (!sendChecked) {
+            sendChecked = true;
+            if (sendAttempts > 0) {
+                boolean still = false;
+                if (sheet) {
+                    AccessibilityNodeInfo in = findInputNode(root);
+                    if (in != null) {
+                        String tx = TextRules.norm(in.getText());
+                        still = !tx.isEmpty() && tx.equals(TextRules.norm(curComment));
+                        safeRecycle(in);
+                    }
+                }
+                if (still && sendAttempts < 2) {
+                    log("Le texte est resté dans le champ : nouvel essai d'envoi");
+                    phase = PH_C_SEND;
+                    return 300;
+                }
+                if (still) log("Commentaire non envoyé (le texte est resté dans le champ)");
+                else commentSent();
+            }
+        }
+        if (!sheet) {
+            phase = PH_LIKE;
+            return 500;
+        }
+        closeTries++;
+        if (closeTries > 8) {
+            stopInternal(Lang.t("feuille de commentaires impossible à fermer", "cannot close the comments sheet"));
+            return 1000;
+        }
+        boolean ok = (closeTries % 2 == 1) ? clickCloseSheet(scr) : performGlobalAction(GLOBAL_ACTION_BACK);
+        log("Fermeture des commentaires (" + ((closeTries % 2 == 1) ? "bouton ✕" : "retour système")
+                + ", " + (ok ? "ok" : "échec") + ")");
+        return 900;
+    }
+
+    private boolean clickCloseSheet(Screen sc) {
+        boolean ok = false;
+        if (sc.closeNode != null) {
+            try {
+                ok = sc.closeNode.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            } catch (Throwable ignored) { }
+        }
+        if (!ok) {
+            float x = sc.closeBounds != null ? sc.closeBounds.centerX() : sc.w * 0.90f;
+            float y = sc.closeBounds != null ? sc.closeBounds.centerY()
+                    : (sc.titleBounds != null ? sc.titleBounds.centerY() : sc.h * 0.153f);
+            ok = tap(x, y);
+        }
+        return ok;
+    }
+
+    // =====================================================================
+    //  Tache "suivre" : profil de l'auteur -> Suivre -> defilement du profil -> retour
+    // =====================================================================
+
+    private Matcher handleMatcher(final int screenW, final int screenH) {
+        return new Matcher() {
+            @Override public int score(AccessibilityNodeInfo n, Rect b) {
+                String t = TextRules.norm(n.getText());
+                String d = TextRules.norm(n.getContentDescription());
+                String x = t.startsWith("@") ? t : (d.startsWith("@") ? d : "");
+                if (x.length() < 3) return NO_MATCH;
+                if (b.centerX() >= screenW * 0.72 || b.centerY() <= screenH * 0.50
+                        || b.centerY() >= screenH * 0.90) return NO_MATCH;
+                return 1000 - b.centerY() / 10;
+            }
+        };
+    }
+
+    private Matcher followMatcher(final int screenH) {
+        return new Matcher() {
+            @Override public int score(AccessibilityNodeInfo n, Rect b) {
+                String t = TextRules.norm(n.getText());
+                String d = TextRules.norm(n.getContentDescription());
+                if (!TextRules.isFollowLabel(t) && !TextRules.isFollowLabel(d)) return NO_MATCH;
+                if (b.centerY() < screenH * 0.15 || b.centerY() > screenH * 0.85) return NO_MATCH;
+                return n.isClickable() ? 200 : 100;
+            }
+        };
+    }
+
+    private long startFollow(AccessibilityNodeInfo root) {
+        if (handleKey != 0L && prefs.hasFollowed(handleKey)) {
+            if (outcome != 1) outcome = 2;
+            log("Compte déjà suivi " + videoHandle + " : on passe");
+            phase = PH_LIKE;
+            return 150;
+        }
+        flowTicks = 0;
+        flowTries = 0;
+        followClicked = false;
+        backTries = 0;
+        int[] sc = screen();
+        boolean ok = false;
+        String how = "";
+        Found f = find(root, handleMatcher(sc[0], sc[1]));
+        if (f != null) {
+            ok = click(f);
+            how = f.info;
+            release(f);
+        } else if (prefs.coordFallback()) {
+            ok = tap(sc[0] * 0.32f, sc[1] * 0.767f);
+            how = "coordonnées du pseudo";
+        }
+        log("Suivre : ouverture du profil " + videoHandle + " (" + how + ", " + (ok ? "ok" : "échec") + ")");
+        if (!ok) {
+            phase = PH_LIKE;
+            return 300;
+        }
+        phase = PH_F_CLICK;
+        return 1500;
+    }
+
+    private long stepFollowClick(AccessibilityNodeInfo root, Screen scr) {
+        flowTicks++;
+        if (!TextRules.isProfileScreen(scr.texts)) {
+            if (flowTicks > 6) {
+                log("Le profil ne s'est pas ouvert : suivi abandonné");
+                phase = PH_LIKE;
+                return 300;
+            }
+            return 700;
+        }
+        Found fb = find(root, followMatcher(scr.h));
+        if (!followClicked) {
+            if (fb == null && flowTries < 2) {
+                flowTries++;        // le bouton peut arriver apres le reste du profil
+                return 800;
+            }
+            if (fb == null) {
+                log("Pas de bouton Suivre sur ce profil (déjà suivi ?) : on passe");
+                if (handleKey != 0L) prefs.markFollowed(handleKey);
+                if (outcome != 1) outcome = 2;
+                scrollLeft = 2;
+                phase = PH_F_SCROLL;
+                return 400;
+            }
+            boolean ok = click(fb);
+            release(fb);
+            followClicked = true;
+            flowTries = 0;
+            log("Bouton Suivre touché (" + (ok ? "ok" : "échec") + ")");
+            return 1200;
+        }
+        if (fb != null) {
+            release(fb);
+            flowTries++;
+            if (flowTries < 2) return 800;
+            log("Le bouton Suivre est toujours là : suivi non confirmé");
+        } else {
+            sessionFollows++;
+            prefs.addFollows(1);
+            if (handleKey != 0L) prefs.markFollowed(handleKey);
+            outcome = 1;
+            log("Suivi confirmé #" + sessionFollows + " " + videoHandle);
+        }
+        scrollLeft = 2;
+        phase = PH_F_SCROLL;
+        return 600;
+    }
+
+    private long stepFollowScroll() {
+        if (scrollLeft > 0) {
+            scrollLeft--;
+            int[] sc = screen();
+            Path p = new Path();
+            float x = sc[0] * (0.48f + rnd.nextFloat() * 0.06f);
+            p.moveTo(x, sc[1] * 0.74f);
+            p.lineTo(x, sc[1] * 0.36f);
+            gesture(p, 350);
+            return 900;
+        }
+        backTries = 0;
+        phase = PH_F_BACK;
+        return 300;
+    }
+
+    private long stepFollowBack(Screen scr) {
+        if (!TextRules.isProfileScreen(scr.texts)) {
+            phase = PH_LIKE;
+            backTries = 0;
+            log("Retour au fil des vidéos");
+            return 700;
+        }
+        backTries++;
+        if (backTries > 8) {
+            stopInternal(Lang.t("bloqué sur un profil (retour impossible)", "stuck on a profile (cannot go back)"));
+            return 1000;
+        }
+        boolean ok = (backTries % 2 == 1) ? performGlobalAction(GLOBAL_ACTION_BACK) : clickBackArrow(scr);
+        log("Retour depuis le profil (" + (ok ? "ok" : "échec") + ")");
+        return 1000;
     }
 
     // =====================================================================
@@ -961,7 +1751,7 @@ public class AfreeBotService extends AccessibilityService {
                         Rect cb = new Rect();
                         clickTarget.getBoundsInScreen(cb);
                         boolean tooBig = cb.width() > f.maxClickW && cb.height() > f.maxClickH;
-                        if (!tooBig) f.clickable = AccessibilityNodeInfo.obtain(clickTarget);
+                        if (!tooBig) f.clickable = copyNode(clickTarget);
                     }
                 }
             }
@@ -989,6 +1779,18 @@ public class AfreeBotService extends AccessibilityService {
         }
     }
 
+    /** Copie independante d'un noeud (a recycler avec safeRecycle). */
+    @SuppressWarnings("deprecation")
+    private static AccessibilityNodeInfo copyNode(AccessibilityNodeInfo n) {
+        if (n == null) return null;
+        try {
+            if (Build.VERSION.SDK_INT >= 30) return new AccessibilityNodeInfo(n);
+            return AccessibilityNodeInfo.obtain(n);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     @SuppressWarnings("deprecation")
     private static void safeRecycle(AccessibilityNodeInfo n) {
         try {
@@ -1013,6 +1815,10 @@ public class AfreeBotService extends AccessibilityService {
         Rect okBounds;
         AccessibilityNodeInfo backNode;
         Rect backBounds;
+        final ArrayList<Rect> colIcons = new ArrayList<>();   // icones cliquables de la colonne de droite
+        Rect titleBounds;                 // titre "Commentaires" de la feuille de commentaires
+        AccessibilityNodeInfo closeNode;  // bouton fermer (X) de la feuille
+        Rect closeBounds;
         int w, h;
     }
 
@@ -1041,15 +1847,41 @@ public class AfreeBotService extends AccessibilityService {
                     s.texts.add(t);
                     s.items.add(new Item(t, b));
                 }
-                if (!d.isEmpty()) s.texts.add(d);
+                if (!d.isEmpty()) {
+                    s.texts.add(d);
+                    // un compteur donne en description (ex. "30") compte aussi comme texte positionne
+                    if (t.isEmpty() && TextRules.parseCount(d) >= 0) s.items.add(new Item(d, b));
+                }
+                if (Build.VERSION.SDK_INT >= 26) {
+                    String hint = TextRules.norm(n.getHintText());
+                    if (!hint.isEmpty()) s.texts.add(hint);
+                }
+                if (n.isClickable() && b.centerX() > s.w * 0.80 && b.centerY() > s.h * 0.22
+                        && b.centerY() < s.h * 0.78) {
+                    int minSide = Math.round(s.w * 0.05f);
+                    int maxSide = Math.round(s.w * 0.25f);
+                    if (b.width() >= minSide && b.height() >= minSide
+                            && b.width() <= maxSide && b.height() <= maxSide) {
+                        s.colIcons.add(new Rect(b));
+                    }
+                }
+                if (s.titleBounds == null && (TextRules.isCommentTitle(t) || TextRules.isCommentTitle(d))
+                        && b.centerX() < s.w * 0.6 && b.centerY() > s.h * 0.05 && b.centerY() < s.h * 0.45) {
+                    s.titleBounds = new Rect(b);
+                }
+                if (s.closeBounds == null && (TextRules.isCloseLabel(t) || TextRules.isCloseLabel(d))
+                        && b.centerX() > s.w * 0.70 && b.centerY() < s.h * 0.45) {
+                    s.closeBounds = new Rect(b);
+                    if (clickTarget != null) s.closeNode = copyNode(clickTarget);
+                }
                 if (s.okBounds == null && ("ok".equals(t) || "ok".equals(d))) {
                     s.okBounds = b;
-                    if (clickTarget != null) s.okNode = AccessibilityNodeInfo.obtain(clickTarget);
+                    if (clickTarget != null) s.okNode = copyNode(clickTarget);
                 }
                 if (s.backBounds == null && TextRules.isBackDesc(d)
                         && b.top < s.h * 0.15 && b.left < s.w * 0.3) {
                     s.backBounds = b;
-                    if (clickTarget != null) s.backNode = AccessibilityNodeInfo.obtain(clickTarget);
+                    if (clickTarget != null) s.backNode = copyNode(clickTarget);
                 }
             }
         }
@@ -1069,8 +1901,10 @@ public class AfreeBotService extends AccessibilityService {
         if (s == null) return;
         safeRecycle(s.okNode);
         safeRecycle(s.backNode);
+        safeRecycle(s.closeNode);
         s.okNode = null;
         s.backNode = null;
+        s.closeNode = null;
     }
 
     /** Empreinte de la video affichee (pseudo + legende), ou 0 si illisible. */
@@ -1108,21 +1942,35 @@ public class AfreeBotService extends AccessibilityService {
             }
             if (!ok && sc.okBounds != null) ok = tap(sc.okBounds.centerX(), sc.okBounds.centerY());
             if (!ok) ok = performGlobalAction(GLOBAL_ACTION_BACK);
-            if (likePending) {
-                likePending = false;
-                if (sessionLikes > 0) sessionLikes--;
-                prefs.addLikes(-1);
+            if (vPending) {
+                // Le j'aime en attente de verification est refuse : il n'a jamais ete compte
+                vPending = false;
+                vRestoring = false;
+                vStage = 0;
                 if (lastLikeSig != 0L) prefs.forgetSeen(lastLikeSig);
-                log("J'aime refusé par AFree : compteur corrigé");
+                if (phase == PH_VERIFY) phase = PH_LIKE;
+                log("J'aime refusé par AFree : non compté");
             }
             log("Message d'erreur fermé (" + (ok ? "ok" : "échec") + ")");
             return 900;
         }
-        // 2) Profil d'utilisateur ouvert par erreur : retour
-        if (TextRules.isProfileScreen(sc.texts)) {
+        // 1b) Feuille de commentaires ouverte alors qu'on ne commente pas : on la ferme
+        if (!inCommentFlow() && sheetOpen(sc)) {
+            closeTries++;
+            if (closeTries > 8) {
+                stopInternal(Lang.t("feuille de commentaires impossible à fermer", "cannot close the comments sheet"));
+                return 1000;
+            }
+            boolean ok = (closeTries % 2 == 1) ? clickCloseSheet(sc) : performGlobalAction(GLOBAL_ACTION_BACK);
+            log("Feuille de commentaires ouverte par erreur : fermeture (" + (ok ? "ok" : "échec") + ")");
+            return 900;
+        }
+        if (!inCommentFlow()) closeTries = 0;
+        // 2) Profil d'utilisateur ouvert par erreur : retour (sauf pendant la tache "suivre")
+        if (!inFollowFlow() && TextRules.isProfileScreen(sc.texts)) {
             profileTries++;
             if (profileTries > 8) {
-                stopInternal("bloqué sur un profil (retour impossible)");
+                stopInternal(Lang.t("bloqué sur un profil (retour impossible)", "stuck on a profile (cannot go back)"));
                 return 1000;
             }
             boolean ok;
@@ -1134,7 +1982,7 @@ public class AfreeBotService extends AccessibilityService {
                 ok = clickBackArrow(sc);
                 how = "flèche de retour";
             }
-            setStatus("Retour depuis un profil…");
+            setStatus(Lang.t("Retour depuis un profil…", "Coming back from a profile…"));
             log("Profil utilisateur détecté : " + how + " (" + (ok ? "ok" : "échec") + ")");
             return 1200;
         }
@@ -1162,6 +2010,7 @@ public class AfreeBotService extends AccessibilityService {
     // =====================================================================
 
     private boolean click(Found f) {
+        lastTapAt = SystemClock.uptimeMillis();
         boolean ok = false;
         if (f.clickable != null) {
             try {
@@ -1173,6 +2022,7 @@ public class AfreeBotService extends AccessibilityService {
     }
 
     private boolean tap(float x, float y) {
+        lastTapAt = SystemClock.uptimeMillis();
         Path p = new Path();
         p.moveTo(x, y);
         return gesture(p, 60);
@@ -1180,6 +2030,7 @@ public class AfreeBotService extends AccessibilityService {
 
     /** Appui un peu plus long (certains telephones ignorent les appuis tres courts). */
     private boolean tapLong(float x, float y) {
+        lastTapAt = SystemClock.uptimeMillis();
         Path p = new Path();
         p.moveTo(x, y);
         p.lineTo(x, y + 0.5f);
@@ -1231,8 +2082,14 @@ public class AfreeBotService extends AccessibilityService {
 
     @SuppressWarnings("deprecation")
     private int[] screen() {
-        DisplayMetrics dm = new DisplayMetrics();
         WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                Rect b = wm.getMaximumWindowMetrics().getBounds();
+                if (b.width() > 0 && b.height() > 0) return new int[]{b.width(), b.height()};
+            } catch (Throwable ignored) { }
+        }
+        DisplayMetrics dm = new DisplayMetrics();
         wm.getDefaultDisplay().getRealMetrics(dm);
         return new int[]{dm.widthPixels, dm.heightPixels};
     }
@@ -1255,7 +2112,7 @@ public class AfreeBotService extends AccessibilityService {
             tv.setShadowLayer(dp(6), 0, 0, 0xFFFF2BD6);
             tv.setTextSize(18);
             tv.setGravity(Gravity.CENTER);
-            tv.setContentDescription("Arrêter AfreeBot");
+            tv.setContentDescription(Lang.t("Arrêter AfreeBot", "Stop AfreeBot"));
             GradientDrawable bg = new GradientDrawable();
             bg.setShape(GradientDrawable.OVAL);
             bg.setColor(0xE60B1220);
@@ -1302,7 +2159,7 @@ public class AfreeBotService extends AccessibilityService {
                         case MotionEvent.ACTION_UP:
                             if (!moved) {
                                 handler.post(new Runnable() {
-                                    @Override public void run() { stopInternal("arrêt manuel (bouton flottant)"); }
+                                    @Override public void run() { stopInternal(Lang.t("arrêt manuel (bouton flottant)", "manual stop (floating button)")); }
                                 });
                             }
                             return true;
@@ -1400,7 +2257,7 @@ public class AfreeBotService extends AccessibilityService {
                             prefs.saveRefresh(prefs.refreshAfter(), px, py);
                             log("Bouton d'actualisation calibré : " + (px / 10f) + " % / " + (py / 10f) + " %");
                         }
-                        Toast.makeText(getApplicationContext(), "Position enregistrée : "
+                        Toast.makeText(getApplicationContext(), Lang.t("Position enregistrée : ", "Position saved: ")
                                 + (px / 10f) + " % / " + (py / 10f) + " %", Toast.LENGTH_LONG).show();
                         hideCalibration();
                     }
@@ -1472,6 +2329,9 @@ public class AfreeBotService extends AccessibilityService {
         } catch (Throwable th) {
             sb.append("erreur diagnostic: ").append(th).append('\n');
         }
+        sb.append("taches: j'aime=").append(prefs.taskLike()).append(" suivre=").append(prefs.taskFollow())
+                .append(" commentaires=").append(prefs.taskComment()).append(" aleatoire=").append(prefs.taskRandom())
+                .append(" ; seuil coeur=").append(pct(likedThreshold())).append('\n');
         sb.append("actualiser apres=").append(prefs.refreshAfter()).append(" videos deja aimees ; position ")
                 .append(prefs.refreshXPermille() / 10f).append("% / ").append(prefs.refreshYPermille() / 10f).append("%\n");
         sb.append("---\n");
@@ -1503,7 +2363,8 @@ public class AfreeBotService extends AccessibilityService {
         } catch (Throwable ignored) { }
         log("Dump enregistré (" + text.length() + " caractères)");
         Toast.makeText(getApplicationContext(),
-                "Dump copié (" + text.length() + " car.). Collez-le ou partagez-le.",
+                Lang.en ? "Dump copied (" + text.length() + " chars). Paste or share it."
+                        : "Dump copié (" + text.length() + " car.). Collez-le ou partagez-le.",
                 Toast.LENGTH_LONG).show();
     }
 

@@ -2,5 +2,5 @@
 <resources>
     <string name="app_name">AfreeBot</string>
     <string name="service_label">AfreeBot</string>
-    <string name="service_description">Permet à AfreeBot de lire l\u2019écran d\u2019AFree, d\u2019appuyer sur le bouton J\u2019aime (après avoir vérifié par une petite capture d\u2019écran que le cœur n\u2019est pas déjà orange) et de faire défiler les vidéos, uniquement quand vous activez la tâche. Aucune capture n\u2019est enregistrée.</string>
+    <string name="service_description">Permet à AfreeBot de lire l\u2019écran d\u2019AFree et, uniquement quand vous activez la tâche, d\u2019appuyer sur J\u2019aime (après avoir vérifié par une petite capture d\u2019écran que le cœur n\u2019est pas déjà orange), de commenter, de suivre un compte et de faire défiler les vidéos. Aucune capture n\u2019est enregistrée.</string>
 </resources>
