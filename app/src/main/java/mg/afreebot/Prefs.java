@@ -46,8 +46,8 @@ final class Prefs {
     }
 
     // ---- Delais (ms) ----
-    int minDelayMs() { return clamp(sp.getInt("min_delay", DEF_MIN_DELAY_MS), 200, 300000); }
-    int maxDelayMs() { return Math.max(minDelayMs(), clamp(sp.getInt("max_delay", DEF_MAX_DELAY_MS), 200, 600000)); }
+    int minDelayMs() { return clamp(sp.getInt("min_delay", DEF_MIN_DELAY_MS), 100, 300000); }
+    int maxDelayMs() { return Math.max(minDelayMs(), clamp(sp.getInt("max_delay", DEF_MAX_DELAY_MS), 100, 600000)); }
 
     // ---- Comportement ----
     int likePercent() { return clamp(sp.getInt("like_percent", DEF_LIKE_PERCENT), 0, 100); }

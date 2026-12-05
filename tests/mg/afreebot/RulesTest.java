@@ -74,6 +74,62 @@ public class RulesTest {
             check("sac d'un seul modele", TextRules.refillBag(Arrays.asList("x"), r2, "x").size() == 1);
         }
 
+        // ---- ordre equilibre des taches (3 taches : toutes les permutations, jamais la meme 1re tache d'affilee) ----
+        {
+            Random rb = new Random(11);
+            ArrayList<int[]> bag = new ArrayList<>();
+            int[] last = null;
+            boolean firstDiffers = true, notSame = true, complete = true;
+            Set<String> seen6 = new HashSet<>();
+            for (int i = 0; i < 600; i++) {
+                int[] o = TextRules.balancedOrder(7, bag, last, rb);
+                int sum = 0; for (int b : o) sum |= b;
+                if (o.length != 3 || sum != 7) complete = false;
+                if (last != null && o[0] == last[0]) firstDiffers = false;
+                if (last != null && Arrays.equals(o, last)) notSame = false;
+                if (i < 6) seen6.add(Arrays.toString(o));
+                last = o;
+            }
+            check("ordre equilibre : 3 taches completes", complete);
+            check("ordre equilibre : 1re tache jamais identique a la video precedente", firstDiffers);
+            check("ordre equilibre : jamais le meme ordre deux fois de suite", notSame);
+            check("ordre equilibre : les 6 ordres sortent dans les 6 premieres videos ou presque", seen6.size() >= 5);
+            // equilibre : sur 600 videos, chaque tache est 1re environ 1 fois sur 3
+            int[] firsts = new int[8];
+            bag.clear(); last = null;
+            for (int i = 0; i < 600; i++) { last = TextRules.balancedOrder(7, bag, last, rb); firsts[last[0]]++; }
+            check("ordre equilibre : chaque tache est 1re ~200 fois sur 600", firsts[1] > 160 && firsts[2] > 160 && firsts[4] > 160);
+            // 2 taches : alternance stricte
+            bag.clear(); last = null;
+            boolean alt = true;
+            for (int i = 0; i < 40; i++) {
+                int[] o = TextRules.balancedOrder(5, bag, last, rb);
+                if (o.length != 2 || (o[0] | o[1]) != 5) alt = false;
+                if (last != null && o[0] == last[0]) alt = false;
+                last = o;
+            }
+            check("ordre equilibre : 2 taches alternent", alt);
+            // changement d'ensemble de taches : le sac est renouvele
+            int[] o3 = TextRules.balancedOrder(3, bag, last, rb);
+            check("ordre equilibre : sac renouvele quand les taches changent", o3.length == 2 && (o3[0] | o3[1]) == 3);
+            check("ordre equilibre : 1 tache", TextRules.balancedOrder(2, new ArrayList<int[]>(), null, rb).length == 1);
+        }
+
+        // ---- bouton orange (envoyer) dans une zone de capture ----
+        {
+            int w = 100, h = 40;
+            int[] px = new int[w * h];
+            Arrays.fill(px, 0xFF101010);
+            int[] none = TextRules.orangeBlob(px, w, h, 500, 2000, 50);
+            check("zone sans orange : 0", none[0] == 0 && none[1] == -1);
+            for (int y = 10; y < 30; y++) for (int x = 70; x < 90; x++) px[y * w + x] = 0xFFFF7A01;   // bouton 20x20
+            int[] blob = TextRules.orangeBlob(px, w, h, 500, 2000, 50);
+            check("bouton orange : 400 pixels", blob[0] == 400);
+            check("bouton orange : centre en coordonnees d'ecran", blob[1] == 500 + 79 && blob[2] == 2000 + 19);
+            int[] tiny = TextRules.orangeBlob(px, w, h, 0, 0, 1000);
+            check("trop peu d'orange : ignore", tiny[0] == 0);
+        }
+
         // ---- signature de video : jamais sur un pseudo seul ----
         check("pseudo + 'Video sans titre' => pas d'empreinte", TextRules.videoSignature(Arrays.asList("@user_b23c618ebd7e632b6c17", "vid\u00e9o sans titre")) == 0L);
         check("pseudo seul => pas d'empreinte", TextRules.videoSignature(Arrays.asList("@user_b23c618ebd7e632b6c17")) == 0L);

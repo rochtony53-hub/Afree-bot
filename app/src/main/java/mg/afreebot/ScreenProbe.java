@@ -20,7 +20,62 @@ final class ScreenProbe {
         void done(float center, float ring);
     }
 
+    interface BlobCallback {
+        /** count = pixels orange (0 = aucun bouton orange, -1 = capture illisible) ; (cx, cy) = centre, ecran. */
+        void done(int count, int cx, int cy);
+    }
+
     private ScreenProbe() {}
+
+    /** Cherche un bouton orange (ex. "envoyer") dans le rectangle (x0,y0)-(x1,y1) : capture Android 11+. */
+    static void orangeBlobIn(final AccessibilityService svc, final int x0, final int y0, final int x1,
+                             final int y1, final int minCount, final BlobCallback cb) {
+        svc.takeScreenshot(Display.DEFAULT_DISPLAY, svc.getMainExecutor(),
+                new AccessibilityService.TakeScreenshotCallback() {
+                    @Override
+                    public void onSuccess(AccessibilityService.ScreenshotResult result) {
+                        int count = -1, cx = -1, cy = -1;
+                        HardwareBuffer hb = null;
+                        try {
+                            hb = result.getHardwareBuffer();
+                            Bitmap hw = Bitmap.wrapHardwareBuffer(hb, result.getColorSpace());
+                            if (hw != null) {
+                                Bitmap sw = hw.copy(Bitmap.Config.ARGB_8888, false);
+                                hw.recycle();
+                                if (sw != null) {
+                                    int ax = Math.max(0, x0);
+                                    int ay = Math.max(0, y0);
+                                    int bx = Math.min(sw.getWidth(), x1);
+                                    int by = Math.min(sw.getHeight(), y1);
+                                    int w = bx - ax;
+                                    int h = by - ay;
+                                    if (w > 0 && h > 0) {
+                                        int[] px = new int[w * h];
+                                        sw.getPixels(px, 0, w, ax, ay, w, h);
+                                        int[] r = TextRules.orangeBlob(px, w, h, ax, ay, minCount);
+                                        count = r[0];
+                                        cx = r[1];
+                                        cy = r[2];
+                                    }
+                                    sw.recycle();
+                                }
+                            }
+                        } catch (Throwable ignored) {
+                            count = -1;
+                        } finally {
+                            try {
+                                if (hb != null) hb.close();
+                            } catch (Throwable ignored) { }
+                        }
+                        cb.done(count, cx, cy);
+                    }
+
+                    @Override
+                    public void onFailure(int errorCode) {
+                        cb.done(-1, -1, -1);
+                    }
+                });
+    }
 
     static void orangeRatioAt(final AccessibilityService svc, final int cx, final int cy,
                               final int rad, final Callback cb) {

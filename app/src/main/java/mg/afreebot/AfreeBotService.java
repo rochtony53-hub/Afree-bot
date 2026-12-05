@@ -98,6 +98,8 @@ public class AfreeBotService extends AccessibilityService {
     private boolean planned;             // la video courante a deja son plan de taches
     private int tasksMask;               // taches restantes sur la video courante
     private int[] taskOrder = new int[0]; // ordre des taches de la video courante
+    private final ArrayList<int[]> orderBag = new ArrayList<>();   // sac d'ordres (ordre equilibre)
+    private int[] lastOrder;             // ordre de la video precedente
     private final ArrayList<String> commentBag = new ArrayList<>();
     private int outcome;                 // 0 = neutre, 1 = une action a ete faite, 2 = tout etait deja fait
     private int lastKind = TextRules.KIND_VIDEO;
@@ -120,6 +122,17 @@ public class AfreeBotService extends AccessibilityService {
     private int sendAttempts;
     private int closeTries;
     private boolean sendChecked;
+    private int sendStage;               // envoi : 0 chercher le bouton orange, 1 attente, 2 verifier, 3 envoi classique, 4 attente verif.
+    private boolean pasteTried;
+    private boolean sawOrange;           // un bouton orange "envoyer" a ete vu avant l'appui (sinon "plus d'orange" ne prouve rien)
+    private int sendTaps;
+    private int verifyRounds;
+    private volatile int blobState;      // 0 = rien, 1 = capture en cours, 2 = reponse recue
+    private int blobToken;
+    private volatile int blobCount;
+    private volatile int blobX;
+    private volatile int blobY;
+    private long blobStartedAt;
     private boolean followClicked;
     private int scrollLeft;
     private int backTries;
@@ -371,7 +384,7 @@ public class AfreeBotService extends AccessibilityService {
             }
             next = 2000;
         }
-        if (running) handler.postDelayed(tick, Math.max(120L, next));
+        if (running) handler.postDelayed(tick, Math.max(100L, next));
     }
 
     /** Une etape de la boucle. Retourne le delai (ms) avant la suivante. */
@@ -617,9 +630,15 @@ public class AfreeBotService extends AccessibilityService {
             captureVideoIdentity(scr);
             tasksMask = TextRules.planTasks(prefs.taskLike(), prefs.taskFollow(), prefs.taskComment(),
                     prefs.taskRandom(), rnd);
-            taskOrder = TextRules.orderTasks(tasksMask, prefs.taskShuffle(), rnd);
+            if (prefs.taskShuffle()) {
+                taskOrder = TextRules.balancedOrder(tasksMask, orderBag, lastOrder, rnd);
+                lastOrder = taskOrder;
+            } else {
+                taskOrder = TextRules.orderTasks(tasksMask, false, rnd);
+            }
             planned = true;
             outcome = 0;
+            if (taskOrder.length > 1) log("Ordre de cette vidéo : " + orderNames(taskOrder));
             if (prefs.taskRandom() || tasksMask != TextRules.T_LIKE) {
                 log("Tâches de cette vidéo : " + taskNames(tasksMask)
                         + (videoHandle.isEmpty() ? "" : " (" + videoHandle + ")"));
@@ -656,6 +675,16 @@ public class AfreeBotService extends AccessibilityService {
             return startFollow(root);
         }
         return finishVideo();
+    }
+
+    private static String orderNames(int[] order) {
+        StringBuilder b = new StringBuilder();
+        for (int t : order) {
+            if (b.length() > 0) b.append(" → ");
+            b.append(t == TextRules.T_LIKE ? Lang.t("j'aime", "like")
+                    : t == TextRules.T_COMMENT ? Lang.t("commentaire", "comment") : Lang.t("suivre", "follow"));
+        }
+        return b.toString();
     }
 
     private static String taskNames(int mask) {
@@ -1212,6 +1241,13 @@ public class AfreeBotService extends AccessibilityService {
         sendAttempts = 0;
         closeTries = 0;
         sendChecked = false;
+        sendStage = 0;
+        pasteTried = false;
+        sawOrange = false;
+        sendTaps = 0;
+        verifyRounds = 0;
+        blobToken++;
+        blobState = 0;
         int[] sc = screen();
         boolean ok = false;
         String how = "";
@@ -1422,14 +1458,191 @@ public class AfreeBotService extends AccessibilityService {
         return 700;
     }
 
+    /** Zone de recherche du bouton orange "envoyer" : la ligne du champ de saisie, cote droit. */
+    private int[] sendRegion(Rect ib, Screen scr) {
+        int y0, y1;
+        if (ib != null) {
+            y0 = ib.top - Math.round(scr.h * 0.03f);
+            y1 = ib.bottom + Math.round(scr.h * 0.03f);
+        } else {
+            y0 = Math.round(scr.h * 0.55f);
+            y1 = scr.h;
+        }
+        return new int[]{Math.round(scr.w * 0.55f), Math.max(0, y0), scr.w, Math.min(scr.h, y1)};
+    }
+
+    /** Delai restant avant la prochaine capture d'ecran (Android en limite le rythme). */
+    private long shotWait() {
+        return 450 - (SystemClock.uptimeMillis() - lastShotAt);
+    }
+
+    private boolean launchBlob(int[] r, Screen scr) {
+        final int token = ++blobToken;
+        blobState = 1;
+        blobStartedAt = SystemClock.uptimeMillis();
+        lastShotAt = blobStartedAt;
+        int minCount = Math.max(120, Math.round(scr.w * 0.012f * scr.w * 0.012f));
+        try {
+            ScreenProbe.orangeBlobIn(this, r[0], r[1], r[2], r[3], minCount, new ScreenProbe.BlobCallback() {
+                @Override public void done(int count, int cx, int cy) {
+                    if (token != blobToken) return;
+                    blobCount = count;
+                    blobX = cx;
+                    blobY = cy;
+                    blobState = 2;
+                }
+            });
+            return true;
+        } catch (Throwable t) {
+            blobState = 0;
+            shotDisabled = true;
+            log("Capture d'écran indisponible pour l'envoi (" + t.getClass().getSimpleName() + ")");
+            return false;
+        }
+    }
+
+    /** Efface le champ puis colle le commentaire (vraie saisie : active le bouton "envoyer" orange). */
+    private void pasteComment(AccessibilityNodeInfo n, String text) {
+        try {
+            Bundle empty = new Bundle();
+            empty.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "");
+            n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, empty);
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("afreebot-comment", text));
+            n.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+            n.performAction(AccessibilityNodeInfo.ACTION_PASTE);
+        } catch (Throwable t) {
+            log("Collage du commentaire : " + t.getClass().getSimpleName());
+        }
+    }
+
+    /**
+     * Envoi du commentaire. Avec la capture d'ecran (Android 11+) : on cherche le bouton ORANGE "envoyer"
+     * a droite du champ, on appuie dessus, puis on verifie qu'il n'est plus orange (champ vide). Si aucun
+     * bouton orange n'apparait, le texte est recolle. Sinon : envoi classique (bouton, puis coordonnees).
+     * Un commentaire n'est compte comme envoye qu'apres verification.
+     */
     private long stepCommentSend(AccessibilityNodeInfo root, Screen scr) {
         AccessibilityNodeInfo in = findInputNode(root);
         Rect ib = null;
         if (in != null) {
             ib = new Rect();
             in.getBoundsInScreen(ib);
+        }
+        try {
+            switch (sendStage) {
+                case 0: {       // chercher le bouton orange avant d'appuyer
+                    if (!canProbe()) { sendStage = 3; return 50; }
+                    long wait = shotWait();
+                    if (wait > 0) return wait + 20;
+                    if (!launchBlob(sendRegion(ib, scr), scr)) { sendStage = 3; return 50; }
+                    sendStage = 1;
+                    return 150;
+                }
+                case 1:
+                case 4: {       // attendre la capture (1 = avant l'appui, 4 = verification apres l'appui)
+                    if (blobState == 1) {
+                        if (SystemClock.uptimeMillis() - blobStartedAt < 2000) return 100;
+                        blobToken++;
+                        blobState = 0;
+                        registerShotFailure("sans réponse (envoi)");
+                        return afterBlobFailure();
+                    }
+                    if (blobState != 2) {
+                        sendStage = (sendStage == 1) ? 0 : 2;
+                        return 100;
+                    }
+                    blobState = 0;
+                    int count = blobCount;
+                    if (count < 0) {
+                        registerShotFailure("illisible (envoi)");
+                        return afterBlobFailure();
+                    }
+                    shotFails = 0;
+                    if (sendStage == 1) return afterBlobBeforeTap(count, in);
+                    return afterBlobVerify(count);
+                }
+                case 2: {       // verifier apres l'appui
+                    if (!canProbe()) return finishSendLegacy();
+                    long wait = shotWait();
+                    if (wait > 0) return wait + 20;
+                    if (!launchBlob(sendRegion(ib, scr), scr)) return finishSendLegacy();
+                    sendStage = 4;
+                    return 150;
+                }
+                default:        // 3 : envoi classique
+                    return classicSend(root, scr, ib);
+            }
+        } finally {
             safeRecycle(in);
         }
+    }
+
+    private long afterBlobFailure() {
+        if (sendStage == 1) { sendStage = 3; return 50; }
+        return finishSendLegacy();
+    }
+
+    /** Sans verification par capture : on laisse l'ancienne verification (texte resté dans le champ ?). */
+    private long finishSendLegacy() {
+        sendChecked = false;
+        closeTries = 0;
+        phase = PH_C_CLOSE;
+        return 500;
+    }
+
+    private long afterBlobBeforeTap(int count, AccessibilityNodeInfo in) {
+        if (count > 0) {
+            sawOrange = true;
+            boolean ok = tap(blobX, blobY);
+            sendTaps++;
+            sendAttempts++;
+            verifyRounds = 0;
+            log("Envoi du commentaire : bouton orange touché (" + blobX + ", " + blobY + ", "
+                    + (ok ? "ok" : "échec") + ")");
+            sendStage = 2;
+            return 1100;
+        }
+        if (!pasteTried && in != null) {
+            pasteTried = true;
+            log("Pas de bouton orange : le texte n'a pas été pris en compte, on le recolle");
+            pasteComment(in, curComment);
+            sendStage = 0;
+            return 800;
+        }
+        log("Toujours pas de bouton orange : envoi classique");
+        sendStage = 3;
+        return 50;
+    }
+
+    private long afterBlobVerify(int count) {
+        if (count == 0) {          // plus d'orange : le champ est vide, le commentaire est parti
+            if (!sawOrange) return finishSendLegacy();    // jamais vu d'orange : l'absence ne prouve rien
+            sendChecked = true;
+            closeTries = 0;
+            commentSent();
+            phase = PH_C_CLOSE;
+            return 500;
+        }
+        verifyRounds++;
+        if (verifyRounds < 3) {    // l'envoi peut prendre un instant : on revérifie avant de rappuyer
+            sendStage = 2;
+            return 1100;
+        }
+        if (sendTaps < 2) {
+            log("Le bouton orange est toujours là : nouvel appui");
+            sendStage = 0;
+            return 200;
+        }
+        log("Commentaire non envoyé (le bouton orange reste actif) : on ferme");
+        sendChecked = true;
+        closeTries = 0;
+        phase = PH_C_CLOSE;
+        return 500;
+    }
+
+    /** Envoi sans capture : bouton reconnu (texte / position), sinon coordonnees. */
+    private long classicSend(AccessibilityNodeInfo root, Screen scr, Rect ib) {
         boolean ok;
         String how;
         Found f = find(root, sendMatcher(scr.w, scr.h, ib));
@@ -1439,13 +1652,20 @@ public class AfreeBotService extends AccessibilityService {
             release(f);
         } else {
             float y = ib != null ? ib.centerY() : scr.h * 0.91f;
-            ok = tap(scr.w * 0.85f, y);
+            float x = scr.w * ((sendTaps % 2 == 0) ? 0.85f : 0.93f);
+            ok = tap(x, y);
             how = "coordonnées";
         }
         sendAttempts++;
+        sendTaps++;
         sendChecked = false;
         closeTries = 0;
         log("Envoi du commentaire (" + how + ", " + (ok ? "ok" : "échec") + ")");
+        if (canProbe() && sawOrange) {
+            verifyRounds = 0;
+            sendStage = 2;       // verification par capture ; sinon l'ancienne verification (texte reste dans le champ ?)
+            return 1100;
+        }
         phase = PH_C_CLOSE;
         return 1100;
     }
@@ -1469,12 +1689,15 @@ public class AfreeBotService extends AccessibilityService {
                     AccessibilityNodeInfo in = findInputNode(root);
                     if (in != null) {
                         String tx = TextRules.norm(in.getText());
-                        still = !tx.isEmpty() && tx.equals(TextRules.norm(curComment));
+                        String head = TextRules.norm(TextRules.clip(curComment, 14));
+                        still = !tx.isEmpty() && (tx.equals(TextRules.norm(curComment))
+                                || (head.length() >= 6 && tx.contains(head)));
                         safeRecycle(in);
                     }
                 }
                 if (still && sendAttempts < 2) {
                     log("Le texte est resté dans le champ : nouvel essai d'envoi");
+                    sendStage = 3;
                     phase = PH_C_SEND;
                     return 300;
                 }
@@ -1595,7 +1818,7 @@ public class AfreeBotService extends AccessibilityService {
                 log("Pas de bouton Suivre sur ce profil (déjà suivi ?) : on passe");
                 if (handleKey != 0L) prefs.markFollowed(handleKey);
                 if (outcome != 1) outcome = 2;
-                scrollLeft = 2;
+                scrollLeft = 0;       // on revient tout de suite a la video
                 phase = PH_F_SCROLL;
                 return 400;
             }
@@ -1618,7 +1841,7 @@ public class AfreeBotService extends AccessibilityService {
             outcome = 1;
             log("Suivi confirmé #" + sessionFollows + " " + videoHandle);
         }
-        scrollLeft = 2;
+        scrollLeft = 0;           // suivi fait ou constate : retour immediat (fleche en haut) vers la video
         phase = PH_F_SCROLL;
         return 600;
     }
@@ -1651,8 +1874,10 @@ public class AfreeBotService extends AccessibilityService {
             stopInternal(Lang.t("bloqué sur un profil (retour impossible)", "stuck on a profile (cannot go back)"));
             return 1000;
         }
-        boolean ok = (backTries % 2 == 1) ? performGlobalAction(GLOBAL_ACTION_BACK) : clickBackArrow(scr);
-        log("Retour depuis le profil (" + (ok ? "ok" : "échec") + ")");
+        // la fleche de retour en haut d'abord, puis le retour systeme en secours
+        boolean ok = (backTries % 2 == 1) ? clickBackArrow(scr) : performGlobalAction(GLOBAL_ACTION_BACK);
+        log("Retour depuis le profil (" + ((backTries % 2 == 1) ? "flèche en haut" : "retour système")
+                + ", " + (ok ? "ok" : "échec") + ")");
         return 1000;
     }
 

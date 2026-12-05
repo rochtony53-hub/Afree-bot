@@ -274,6 +274,27 @@ final class TextRules {
     }
 
     /**
+     * Bouton orange (ex. "envoyer") dans une zone : nombre de pixels orange et leur centre, en coordonnees
+     * d'ecran. px = zone ARGB de largeur w et hauteur h dont l'origine est (ox, oy). Retourne
+     * {nombre, centreX, centreY}, ou {0, -1, -1} s'il y a moins de minCount pixels orange.
+     */
+    static int[] orangeBlob(int[] px, int w, int h, int ox, int oy, int minCount) {
+        long sx = 0, sy = 0;
+        int n = 0;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                if (isOrange(px[y * w + x])) {
+                    n++;
+                    sx += x;
+                    sy += y;
+                }
+            }
+        }
+        if (n < Math.max(1, minCount)) return new int[]{0, -1, -1};
+        return new int[]{n, ox + (int) (sx / n), oy + (int) (sy / n)};
+    }
+
+    /**
      * Part de pixels orange dans le disque (cx, cy, rad). px = zone ARGB de largeur w et
      * hauteur h dont l'origine est (ox, oy) a l'ecran. Retourne -1 si le disque est hors zone.
      */
@@ -453,6 +474,53 @@ final class TextRules {
             }
         }
         return out;
+    }
+
+    /**
+     * Ordre EQUILIBRE des taches d'une video : toutes les permutations des taches sont utilisees une fois
+     * (sac melange) avant qu'une revienne, et la 1re tache n'est jamais la meme que celle de la video
+     * precedente (ni le meme ordre). Ex. 3 taches : j'aime-suivre-commentaire, puis suivre-commentaire-j'aime...
+     * bag = sac courant (vide au depart, rempli ici) ; last = ordre de la video precedente (ou null).
+     */
+    static int[] balancedOrder(int mask, java.util.List<int[]> bag, int[] last, java.util.Random rnd) {
+        int[] base = orderTasks(mask, false, rnd);
+        if (base.length <= 1) return base;
+        if (!bag.isEmpty()) {            // sac d'un autre ensemble de taches : on le jette
+            int sum = 0;
+            for (int b : bag.get(0)) sum |= b;
+            if (sum != (mask & 7)) bag.clear();
+        }
+        if (bag.isEmpty()) {
+            permute(base, 0, bag);
+            java.util.Collections.shuffle(bag, rnd);
+        }
+        int pick = 0;
+        if (last != null) {
+            pick = -1;
+            for (int attempt = 0; attempt < 2 && pick < 0; attempt++) {
+                for (int i = 0; i < bag.size(); i++) {
+                    int[] c = bag.get(i);
+                    if (c[0] != last[0] && !java.util.Arrays.equals(c, last)) { pick = i; break; }
+                }
+                if (pick < 0) {      // il ne reste que des ordres qui commencent comme le precedent : nouveau sac a la suite
+                    java.util.ArrayList<int[]> more = new java.util.ArrayList<>();
+                    permute(base, 0, more);
+                    java.util.Collections.shuffle(more, rnd);
+                    bag.addAll(more);
+                }
+            }
+            if (pick < 0) pick = 0;
+        }
+        return bag.remove(pick);
+    }
+
+    private static void permute(int[] a, int k, java.util.List<int[]> out) {
+        if (k == a.length) { out.add(a.clone()); return; }
+        for (int i = k; i < a.length; i++) {
+            int t = a[k]; a[k] = a[i]; a[i] = t;
+            permute(a, k + 1, out);
+            t = a[k]; a[k] = a[i]; a[i] = t;
+        }
     }
 
     /** Prochaine tache a faire : premiere de l'ordre encore presente dans mask, 0 si aucune. */

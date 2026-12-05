@@ -59,6 +59,25 @@ compteur lu, bouton actualiser…). Collez-le pour comprendre pourquoi un télé
 
 Positions par défaut : ❤ X 91,4 % · Y 46,9 % ; ↻ X 90,7 % · Y 8,0 % (mesurées sur un écran 1080×2400).
 
+## Nouveautés 1.9.1 : ordre équilibré, envoi du commentaire, suivi
+
+- **Attente min / max** : la valeur la plus basse acceptée est maintenant **0,1 s** (avant : 0,2 s).
+- **Icônes WhatsApp et Telegram** : les logos fournis sont utilisés (`res/drawable-nodpi/ic_contact_chat.png` = WhatsApp,
+  `ic_contact_send.png` = Telegram, 128 × 128).
+
+- **Ordre équilibré des tâches** (case « Ordre mélangé ») : sur chaque vidéo le bot fait j'aime + suivre + commentaire, mais
+  l'ordre change à chaque vidéo de façon **équilibrée** : les 6 ordres possibles passent tous (sac mélangé), la 1re tâche n'est
+  jamais la même que sur la vidéo précédente et le même ordre ne se répète jamais deux fois de suite. Le journal affiche
+  « Ordre de cette vidéo : suivre → j'aime → commentaire ».
+- **Commentaire : le bot appuie sur le bouton ORANGE « envoyer »** (capture d'écran, Android 11+) : il repère le bouton orange à
+  droite du champ, le touche, puis vérifie qu'il n'est plus orange (champ vidé). Le commentaire n'est compté qu'après cette
+  vérification, et ensuite seulement la feuille est fermée (✕).
+  - Si aucun bouton orange n'apparaît (texte non pris en compte par AFree), le texte est effacé et **recollé** pour activer le bouton.
+  - Si la capture n'est pas disponible : envoi classique (bouton reconnu, sinon coordonnées) puis ancienne vérification.
+  - Jamais plus de 2 appuis par commentaire (pas de doublon) ; si le bouton reste orange, le commentaire n'est pas compté.
+- **Suivre** : dès que le bouton Suivre est touché (ou que le compte est déjà suivi), le bot **revient aussitôt à la vidéo** avec la
+  flèche de retour en haut à gauche (retour système en secours). Plus de défilement du profil.
+
 ## Nouveautés 1.9.0 : langues, WhatsApp et Telegram
 
 - **Langue FR / EN** : carte **Langue** tout en haut des **Paramètres** (⚙). Le choix est enregistré et appliqué à tout
@@ -68,9 +87,8 @@ Positions par défaut : ❤ X 91,4 % · Y 46,9 % ; ↻ X 90,7 % · Y 8,0 % (mesu
   - **WhatsApp** : ouvre la discussion avec le message et le **code appareil** déjà écrits.
   - **Telegram** : ouvre la discussion avec `@afreebotelegram` ; le message (avec le code appareil) est **copié** dans le presse-papiers, il suffit
     de le coller (Telegram ne permet pas de pré-écrire un message par lien). Sans l'application, le lien web `t.me` s'ouvre.
-- Les icônes sont génériques (`res/drawable/ic_contact_chat.xml`, `ic_contact_send.xml`) : remplacez ces deux fichiers par
-  les icônes officielles de WhatsApp / Telegram si vous le souhaitez : supprimez le `.xml` et ajoutez un PNG du même nom
-  (`ic_contact_chat.png`, `ic_contact_send.png`) ; un PNG garde ses couleurs d'origine.
+- Les icônes sont des PNG dans `res/drawable-nodpi/` (`ic_contact_chat.png`, `ic_contact_send.png`) : remplacez-les par
+  d'autres images du même nom si besoin ; un PNG garde ses couleurs d'origine.
 - Description du service d'accessibilité aussi en anglais (`values-en`, selon la langue du système Android).
 
 ## Nouveautés 1.8.0 : interface gamer
