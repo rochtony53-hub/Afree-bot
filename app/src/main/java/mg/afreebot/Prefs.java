@@ -9,8 +9,8 @@ final class Prefs {
     private static final String FILE = "afreebot";
 
     // Valeurs par defaut
-    static final int DEF_MIN_DELAY_MS = 300;     // 0,3 s : vitesse par defaut
-    static final int DEF_MAX_DELAY_MS = 300;
+    static final int DEF_MIN_DELAY_MS = 100;     // 0,1 s : vitesse par defaut
+    static final int DEF_MAX_DELAY_MS = 100;
     static final boolean DEF_FAST_MODE = true;
     static final int DEF_LIKE_PERCENT = 100;
     static final int DEF_MAX_LIKES = 0;          // 0 = illimite
@@ -51,8 +51,8 @@ final class Prefs {
     }
 
     // ---- Delais (ms) ----
-    int minDelayMs() { return clamp(sp.getInt("min_delay", DEF_MIN_DELAY_MS), 100, 300000); }
-    int maxDelayMs() { return Math.max(minDelayMs(), clamp(sp.getInt("max_delay", DEF_MAX_DELAY_MS), 100, 600000)); }
+    int minDelayMs() { return clamp(sp.getInt("min_delay", DEF_MIN_DELAY_MS), 50, 300000); }
+    int maxDelayMs() { return Math.max(minDelayMs(), clamp(sp.getInt("max_delay", DEF_MAX_DELAY_MS), 50, 600000)); }
 
     // ---- Comportement ----
     int likePercent() { return clamp(sp.getInt("like_percent", DEF_LIKE_PERCENT), 0, 100); }

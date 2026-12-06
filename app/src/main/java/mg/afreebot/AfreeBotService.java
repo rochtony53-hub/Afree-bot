@@ -136,6 +136,10 @@ public class AfreeBotService extends AccessibilityService {
     private long curKey;
     private String curName = "";
     private int curX, curY, curAx, curAy;
+    private float itemRatioBefore = -1f;
+    private long itemStartedAt, itemClickAt;
+    private long itemInfoBefore = -1L;
+    private int itemReads;
     private int itemTicks, itemStage, itemTaps, itemClickTick, itemOpenTries, itemArea;
     private boolean itemClicked, itemNoProbe;
     private int postErrors;             // erreurs "Unable to post comment" pour ce commentaire
@@ -431,7 +435,7 @@ public class AfreeBotService extends AccessibilityService {
             }
             next = 2000;
         }
-        if (running) handler.postDelayed(tick, Math.max(100L, next));
+        if (running) handler.postDelayed(tick, Math.max(60L, next));
     }
 
     /** Une etape de la boucle. Retourne le delai (ms) avant la suivante. */
@@ -790,7 +794,7 @@ public class AfreeBotService extends AccessibilityService {
             // video en cours de chargement / retour de profil : on relit l'ecran avant de defiler
             noVideoRescans++;
             setStatus(Lang.t("Lecture de l'écran…", "Reading the screen…"));
-            return 400;
+            return 300;
         }
         noVideoStreak++;
         setStatus(ad ? Lang.t("Publicité détectée : aucun clic", "Ad detected: no click")
@@ -1236,7 +1240,7 @@ public class AfreeBotService extends AccessibilityService {
     private long afterLike(boolean skipped) {
         if (vPending) {
             phase = PH_VERIFY;
-            return 420;
+            return 360;
         }
         phase = PH_LIKE;
         long d = randomDelayMs();
@@ -1315,7 +1319,7 @@ public class AfreeBotService extends AccessibilityService {
         tasksMask = 0;
         swipedSince = true;
         phase = PH_LIKE;
-        long settle = prefs.fastMode() ? 300 + rnd.nextInt(150) : 1200 + rnd.nextInt(600);
+        long settle = prefs.fastMode() ? 220 + rnd.nextInt(110) : 1200 + rnd.nextInt(600);
         noVideoRescans = 0;
         int pe = prefs.pauseEvery();
         if (pe > 0 && sessionSwipes % pe == 0) {
@@ -1944,7 +1948,7 @@ public class AfreeBotService extends AccessibilityService {
             return 300;
         }
         phase = PH_F_CLICK;
-        return 800;
+        return 500;
     }
 
     private void unknownBackReset() {
@@ -1977,14 +1981,14 @@ public class AfreeBotService extends AccessibilityService {
                     }
                     log("Le profil ne s'ouvre pas : nouvel appui sur le pseudo (" + followOpenTries + "/2, "
                             + (ok ? "ok" : "échec") + ")");
-                    return 900;
+                    return 600;
                 }
                 if (followOpenTries >= 2 && since > 9000L) {
                     log("Le profil ne s'est pas ouvert : suivi abandonné");
                     phase = PH_LIKE;
                     return 300;
                 }
-                return 400;
+                return 250;
             }
             // ecran de chargement / profil pas encore reconnu : on attend (le profil peut etre tres lent)
             setStatus(Lang.t("Ouverture du profil… ", "Opening the profile… ") + (since / 1000) + " s");
@@ -1995,7 +1999,7 @@ public class AfreeBotService extends AccessibilityService {
                 phase = PH_F_BACK;
                 return 300;
             }
-            return 400;
+            return 250;
         }
         if (since > 75000L) {
             log("Suivi trop long : abandon, retour à la vidéo");
@@ -2016,7 +2020,7 @@ public class AfreeBotService extends AccessibilityService {
             long waited = SystemClock.uptimeMillis() - followStartedAt;
             if (waited < 45000L) {          // le bouton arrive parfois apres ~20 s : on attend jusqu'a ~45 s
                 setStatus(Lang.t("Attente du bouton Suivre… ", "Waiting for the Follow button… ") + (waited / 1000) + " s");
-                return 400;
+                return 250;
             }
             log("Pas de bouton Suivre sur ce profil après 45 s : on revient à la vidéo");
             return followFinish(false, false);
@@ -2028,7 +2032,7 @@ public class AfreeBotService extends AccessibilityService {
                 release(fb);
                 followClicked = true;
                 log("Bouton Suivre touché sans vérification de couleur (" + (ok ? "ok" : "échec") + ")");
-                return 800;
+                return 500;
             }
             release(fb);
             return followFinish(true, true);
@@ -2103,7 +2107,7 @@ public class AfreeBotService extends AccessibilityService {
         followClicked = true;
         followTaps++;
         log("Bouton Suivre " + why + " (" + (ok ? "ok" : "échec") + ")");
-        return 800;
+        return 500;
     }
 
     /** Fin de la tache suivre : confirmed = compter un suivi ; known = le compte est bien suivi (a memoriser). */
@@ -2131,7 +2135,7 @@ public class AfreeBotService extends AccessibilityService {
             p.moveTo(x, sc[1] * 0.74f);
             p.lineTo(x, sc[1] * 0.36f);
             gesture(p, 350);
-            return 900;
+            return 600;
         }
         backTries = 0;
         phase = PH_F_BACK;
@@ -2153,7 +2157,7 @@ public class AfreeBotService extends AccessibilityService {
             backTries = 0;
             followAbandoned = false;
             log("Retour au fil des vidéos");
-            return 400;
+            return 250;
         }
         backTries++;
         if (backTries > 8) {
@@ -2324,7 +2328,7 @@ public class AfreeBotService extends AccessibilityService {
             // la liste n'est pas affichee : onglet Videos / Channels (en bas), sinon retour
             listWait++;
             setStatus(Lang.t("Recherche de la liste…", "Looking for the list…"));
-            if (listWait <= 2) return 700;
+            if (listWait <= 2) return 400;
             listWait = 0;
             listTabTries++;
             boolean ok = tapTab(scr);
@@ -2341,7 +2345,7 @@ public class AfreeBotService extends AccessibilityService {
         if (scrollFirst) {
             scrollFirst = false;
             scrollList();
-            return 550 + rnd.nextInt(250);
+            return 350 + rnd.nextInt(150);
         }
         Cand pick = null;
         long sig = 17L;
@@ -2357,7 +2361,7 @@ public class AfreeBotService extends AccessibilityService {
             }
             setStatus(Lang.t("Défilement de la liste…", "Scrolling the list…"));
             scrollList();
-            return 600 + rnd.nextInt(300);
+            return 350 + rnd.nextInt(150);
         }
         listEnd = 0;
         lastListSig = 0L;
@@ -2366,7 +2370,7 @@ public class AfreeBotService extends AccessibilityService {
         log("Ouverture : " + pick.name + " (" + (ok ? "ok" : "échec") + ")");
         setStatus((mode == Prefs.MODE_VIDEO ? Lang.t("Vidéo : ", "Video: ") : Lang.t("Chaîne : ", "Channel: ")) + pick.name);
         phase = PH_L_ITEM;
-        return 900;
+        return 500;
     }
 
     private void itemInit(long key, String name, int x, int y, int ax, int ay) {
@@ -2377,25 +2381,52 @@ public class AfreeBotService extends AccessibilityService {
         curAx = ax;
         curAy = ay;
         itemTicks = 0;
+        itemStartedAt = SystemClock.uptimeMillis();
+        itemClickAt = itemStartedAt;
+        itemInfoBefore = -1L;
         itemStage = 0;
         itemTaps = 0;
         itemClickTick = 0;
         itemOpenTries = 0;
         itemClicked = false;
         itemNoProbe = false;
+        itemRatioBefore = -1f;
+        itemReads = 0;
         blobToken++;
         blobState = 0;
     }
 
+    private long itemMs() {
+        return SystemClock.uptimeMillis() - itemStartedAt;
+    }
+
+    /** Nombre de « N likes » affiche sous le titre de la video (-1 si absent) : preuve supplementaire apres l'appui. */
+    private static final java.util.regex.Pattern LIKES_INFO =
+            java.util.regex.Pattern.compile("^(\\d[\\d.,]*)\\s*([km]?)\\s*likes?\\b.*");
+
+    private long likesInfo(Screen scr) {
+        for (String t : scr.texts) {
+            java.util.regex.Matcher m = LIKES_INFO.matcher(t.trim());
+            if (!m.matches()) continue;
+            try {
+                double v = Double.parseDouble(m.group(1).replace(',', '.'));
+                String u = m.group(2);
+                if (u.equals("k")) v *= 1000; else if (u.equals("m")) v *= 1000000;
+                return Math.round(v);
+            } catch (NumberFormatException ignored) { }
+        }
+        return -1L;
+    }
+
     private long stepItem(AccessibilityNodeInfo root, Screen scr) {
         itemTicks++;
-        return mode == Prefs.MODE_VIDEO ? stepVideoItem(scr) : stepChannelItem(scr);
+        return mode == Prefs.MODE_VIDEO ? stepVideoItem(root, scr) : stepChannelItem(scr);
     }
 
     private long finishItem() {
         phase = PH_L_BACK;
         backTries = 0;
-        return 300;
+        return 120;
     }
 
     private long giveUpItem() {
@@ -2403,63 +2434,130 @@ public class AfreeBotService extends AccessibilityService {
         return finishItem();
     }
 
-    /** Compteur du coeur (le plus a gauche des compteurs de la rangee de boutons) sur la page d'une video. */
+    /**
+     * Compteur du coeur sur la page d'une video : parmi les nombres seuls de la zone des boutons, on prend la rangee
+     * qui en contient le plus (j'aime, commentaires, partage...), puis le plus a gauche de cette rangee.
+     */
     private Item likeCount(Screen s) {
-        Item best = null;
+        ArrayList<Item> cs = new ArrayList<>();
         for (Item it : s.items) {
             if (!TextRules.isCountOnly(it.t)) continue;
             int cy = it.b.centerY();
-            if (cy < s.h * 0.38 || cy > s.h * 0.72) continue;
-            if (best == null || it.b.centerX() < best.b.centerX()) best = it;
+            if (cy < s.h * 0.28 || cy > s.h * 0.80) continue;
+            cs.add(it);
+        }
+        Item best = null;
+        int bestRow = 0;
+        for (Item it : cs) {
+            int row = 0;
+            for (Item o : cs) if (Math.abs(o.b.centerY() - it.b.centerY()) < s.h * 0.02) row++;
+            if (best == null || row > bestRow
+                    || (row == bestRow && Math.abs(it.b.centerY() - best.b.centerY()) < s.h * 0.02
+                        && it.b.centerX() < best.b.centerX())) {
+                best = it;
+                bestRow = row;
+            }
         }
         return best;
     }
 
-    private long stepVideoItem(Screen scr) {
-        if (!TextRules.isVideoDetail(scr.texts)) {
-            if (itemOpenTries == 0 && itemTicks == 8 && curAx > 0) {   // la carte ne s'est pas ouverte : miniature
-                itemOpenTries++;
-                tap(curAx, curAy);
-                log("La vidéo ne s'ouvre pas : on touche la miniature");
-                return 1500;
+    /** Bouton j'aime trouve par description / identifiant sur la page d'une video (secours, haut de page uniquement). */
+    private Matcher detailLikeMatcher(final int screenW, final int screenH) {
+        final String idPart = prefs.likeIdPart();
+        return new Matcher() {
+            @Override public int score(AccessibilityNodeInfo n, Rect b) {
+                String id = n.getViewIdResourceName();
+                boolean idHit = idPart.length() > 0 && id != null && id.toLowerCase(Locale.ROOT).contains(idPart);
+                String d = TextRules.norm(n.getContentDescription());
+                String t = TextRules.norm(n.getText());
+                if (!idHit && !TextRules.looksLikeLikeButton(d, t)) return NO_MATCH;
+                int cy = b.centerY();
+                if (cy < screenH * 0.25 || cy > screenH * 0.62) return NO_MATCH;   // pas les j'aime des commentaires
+                return 10000 - cy + (n.isClickable() ? 300 : 0) + (idHit ? 5000 : 0);
             }
-            if (itemTicks > 20) {
-                log("La vidéo ne s'est pas ouverte : on passe");
-                return giveUpItem();
-            }
-            return 450;
-        }
+        };
+    }
+
+    private int[] likeSpot(AccessibilityNodeInfo root, Screen scr) {
+        // {px, py, nx, r0, r1, r2, r3}
         Item num = likeCount(scr);
-        if (num == null) {
-            if (itemTicks > 28) {
+        if (num != null) {
+            int py = num.b.centerY();
+            int nx = num.b.centerX();
+            return new int[]{nx - Math.round(scr.w * 0.02f), py, nx,
+                    nx - Math.round(scr.w * 0.085f), py - Math.round(scr.h * 0.017f),
+                    nx + Math.round(scr.w * 0.03f), py + Math.round(scr.h * 0.017f)};
+        }
+        if (!TextRules.isVideoDetail(scr.texts)) return null;
+        Found f = find(root, detailLikeMatcher(scr.w, scr.h));
+        if (f == null) return null;
+        Rect b = new Rect(f.bounds);
+        release(f);
+        int dx = Math.round(b.width() * 0.15f);
+        int dy = Math.round(b.height() * 0.15f);
+        return new int[]{b.centerX(), b.centerY(), b.centerX(), b.left + dx, b.top + dy, b.right - dx, b.bottom - dy};
+    }
+
+    private long stepVideoItem(AccessibilityNodeInfo root, Screen scr) {
+        int[] spot = likeSpot(root, scr);
+        boolean detail = TextRules.isVideoDetail(scr.texts) || (spot != null && collectCands(scr).isEmpty());
+        if (!detail || spot == null) {
+            if (!detail) {
+                // la carte ne s'est pas ouverte : miniature, puis titre
+                if (itemOpenTries == 0 && itemMs() > 3000 && curAx > 0) {
+                    itemOpenTries++;
+                    tap(curAx, curAy);
+                    log("La vidéo ne s'ouvre pas : on touche la miniature");
+                    return 900;
+                }
+                if (itemOpenTries == 1 && itemMs() > 5500 && curX > 0) {
+                    itemOpenTries++;
+                    tap(curX, curY);
+                    log("La vidéo ne s'ouvre pas : on touche le titre");
+                    return 900;
+                }
+                if (itemMs() > 12000) {
+                    log("La vidéo ne s'est pas ouverte : on passe");
+                    return giveUpItem();
+                }
+                return 200;
+            }
+            if (itemMs() > 12000) {
                 log("Bouton j'aime introuvable sur la page : on passe");
                 return giveUpItem();
             }
-            return 450;
+            return 200;
         }
-        int px = num.b.centerX() - Math.round(scr.w * 0.02f);
-        int py = num.b.centerY();
         if (itemNoProbe || !canProbe()) {
             // Sans la couleur du coeur on ne sait pas si la video est deja aimee : un appui la desaimerait
             stopInternal(Lang.t("mode Vidéo : capture d'écran indisponible (Android 11 minimum)",
                     "Videos mode: screenshot unavailable (Android 11 or later required)"));
             return 1000;
         }
-        if (itemStage == 1) return itemReadLike(px, py);
+        if (itemStage == 1) return itemReadLike(spot[0], spot[1], spot[2]);
         long wait = shotWait();
         if (wait > 0) return wait + 20;
-        int[] r = {num.b.centerX() - Math.round(scr.w * 0.085f), py - Math.round(scr.h * 0.017f),
-                num.b.centerX() + Math.round(scr.w * 0.03f), py + Math.round(scr.h * 0.017f)};
+        int[] r = {spot[3], spot[4], spot[5], spot[6]};
         itemArea = Math.max(1, (r[2] - r[0]) * (r[3] - r[1]));
         if (!launchBlob(r, 1)) {
             itemNoProbe = true;
             return 100;
         }
         itemStage = 1;
-        return 150;
+        if (itemInfoBefore < 0) itemInfoBefore = likesInfo(scr);
+        return 80;
     }
 
-    private long itemReadLike(int px, int py) {
+    /** Appui j'aime : 3 methodes differentes selon l'essai (appui court, appui long, appui sur le compteur). */
+    private boolean pressVideoLike(int n, int px, int py, int nx) {
+        switch (n % 3) {
+            case 0:  return tap(px, py);
+            case 1:  return tapLong(px, py);
+            default: return tap(nx, py);
+        }
+    }
+
+    private long itemReadLike(int px, int py, int nx) {
         if (blobState == 1) {
             if (SystemClock.uptimeMillis() - blobStartedAt < 2000) return 100;
             blobToken++;
@@ -2480,6 +2578,7 @@ public class AfreeBotService extends AccessibilityService {
             return 300;
         }
         shotFails = 0;
+        float ratio = (float) count / (float) Math.max(1, itemArea);
         boolean orange = TextRules.isFollowButtonOrange(count, itemArea);   // cœur plein orange = déjà aimé
         if (!itemClicked) {
             if (orange) {
@@ -2487,26 +2586,37 @@ public class AfreeBotService extends AccessibilityService {
                 if (curKey != 0L) prefs.markSeen(curKey);
                 return finishItem();
             }
-            boolean ok = tap(px, py);
+            itemRatioBefore = ratio;
+            boolean ok = pressVideoLike(0, px, py, nx);
             itemClicked = true;
-            itemTaps++;
-            log("Vidéo : j'aime touché (" + (ok ? "ok" : "échec") + ")");
-            return 700;
+            itemTaps = 1;
+            itemReads = 0;
+            log("Vidéo : j'aime touché (" + (ok ? "ok" : "échec") + ", avant " + pct(ratio) + ")");
+            return 380;
         }
-        if (orange) {
+        // lecture apres appui : orange net, ou hausse nette par rapport a avant l'appui
+        long infoNow = curScreen != null ? likesInfo(curScreen) : -1L;
+        boolean infoUp = infoNow >= 0 && itemInfoBefore >= 0 && infoNow > itemInfoBefore;
+        if (orange || ratio - itemRatioBefore >= 0.10f || (infoUp && ratio - itemRatioBefore >= 0.03f)) {
             sessionLikes++;
             prefs.addLikes(1);
             if (curKey != 0L) prefs.markSeen(curKey);
-            log("J'aime confirmé #" + sessionLikes + " : " + curName);
+            log("J'aime confirmé #" + sessionLikes + " : " + curName + " (" + pct(itemRatioBefore) + " → " + pct(ratio) + ")");
             return finishItem();
         }
-        if (itemTaps < 2) {
-            boolean ok = tap(px, py);
-            itemTaps++;
-            log("Le cœur n'est pas orange : nouvel appui (" + (ok ? "ok" : "échec") + ")");
-            return 700;
+        if (itemReads < 1) {            // on relit avant de retoucher (animation du cœur) : jamais d'appui a l'aveugle
+            itemReads++;
+            return 250;
         }
-        log("J'aime non confirmé : on passe");
+        itemReads = 0;
+        if (itemTaps < 4) {
+            boolean ok = pressVideoLike(itemTaps, px, py, nx);
+            log("Le cœur n'est pas orange (" + pct(ratio) + ") : nouvel appui " + (itemTaps + 1) + "/4, autre méthode ("
+                    + (ok ? "ok" : "échec") + ")");
+            itemTaps++;
+            return 380;
+        }
+        log("J'aime non confirmé après 4 essais : on passe (non compté)");
         return giveUpItem();
     }
 
@@ -2522,18 +2632,18 @@ public class AfreeBotService extends AccessibilityService {
     private long stepChannelItem(Screen scr) {
         Item btn = channelButton(scr);
         if (btn == null) {
-            if (itemOpenTries == 0 && itemTicks == 10 && !collectCands(scr).isEmpty()) {
+            if (itemOpenTries == 0 && itemMs() > 4000 && !collectCands(scr).isEmpty()) {
                 itemOpenTries++;                 // la ligne ne s'est pas ouverte : on retouche
                 tap(curAx, curAy);
                 log("La chaîne ne s'ouvre pas : nouvel essai");
-                return 1500;
+                return 900;
             }
-            if (itemTicks > 80) {                // le bouton peut arriver apres ~20 s : on attend jusqu'a ~36 s
+            if (itemMs() > 36000) {              // le bouton peut arriver apres ~20 s : on attend jusqu'a ~36 s
                 log("Bouton Follow introuvable (36 s) : on passe");
                 return giveUpItem();
             }
-            setStatus(Lang.t("Attente du bouton Follow… ", "Waiting for the Follow button… ") + (itemTicks * 450 / 1000) + " s");
-            return 450;
+            setStatus(Lang.t("Attente du bouton Follow… ", "Waiting for the Follow button… ") + (itemMs() / 1000) + " s");
+            return 250;
         }
         int st = TextRules.channelFollowState(btn.t);
         int bx = btn.b.centerX();
@@ -2547,9 +2657,9 @@ public class AfreeBotService extends AccessibilityService {
             boolean ok = tap(bx, by);
             itemClicked = true;
             itemTaps++;
-            itemClickTick = itemTicks;
+            itemClickAt = SystemClock.uptimeMillis();
             log("Chaîne : Follow touché (" + (ok ? "ok" : "échec") + ")");
-            return 800;
+            return 450;
         }
         if (st == 2) {
             sessionFollows++;
@@ -2558,13 +2668,13 @@ public class AfreeBotService extends AccessibilityService {
             log("Suivi confirmé #" + sessionFollows + " : " + curName);
             return finishItem();
         }
-        if (itemTicks - itemClickTick < 5) return 450;
+        if (SystemClock.uptimeMillis() - itemClickAt < 2200) return 250;
         if (itemTaps < 2) {
             boolean ok = tap(bx, by);
             itemTaps++;
-            itemClickTick = itemTicks;
+            itemClickAt = SystemClock.uptimeMillis();
             log("Toujours « Follow » : nouvel appui (" + (ok ? "ok" : "échec") + ")");
-            return 900;
+            return 600;
         }
         log("Suivi non confirmé : on passe");
         return giveUpItem();
@@ -2607,7 +2717,7 @@ public class AfreeBotService extends AccessibilityService {
             how = "retour système";
         }
         log("Retour vers la liste (" + how + ", " + (ok ? "ok" : "échec") + ")");
-        return 700;
+        return 450;
     }
 
     // =====================================================================

@@ -1461,8 +1461,8 @@ public class MainActivity extends Activity {
         double refX = num("refresh_x");
         double refY = num("refresh_y");
 
-        if (bad(t("Attente minimale", "Minimum wait"), minS, 0.1, 300)) return false;
-        if (bad(t("Attente maximale", "Maximum wait"), maxS, 0.1, 600)) return false;
+        if (bad(t("Attente minimale", "Minimum wait"), minS, 0.05, 300)) return false;
+        if (bad(t("Attente maximale", "Maximum wait"), maxS, 0.05, 600)) return false;
         if (maxS < minS) {
             toast(t("L'attente maximale doit être supérieure ou égale à la minimale", "The maximum wait must be greater than or equal to the minimum"));
             return false;

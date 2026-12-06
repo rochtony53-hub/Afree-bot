@@ -59,6 +59,27 @@ compteur lu, bouton actualiser…). Collez-le pour comprendre pourquoi un télé
 
 Positions par défaut : ❤ X 91,4 % · Y 46,9 % ; ↻ X 90,7 % · Y 8,0 % (mesurées sur un écran 1080×2400).
 
+## Nouveautés 1.9.7 : modes Vidéo / Chaîne et suivi encore plus rapides
+
+- Les attentes des modes Vidéo et Chaîne sont maintenant calculées **en temps réel** (et non en nombre de passages), avec des
+  scrutations de 200-250 ms : ouverture de la carte, lecture du cœur, appui, relecture, retour (✕) et défilement enchaînés plus vite.
+- **Preuve supplémentaire du j'aime Vidéo** : le « N likes » sous le titre (ex. 2 → 3) est lu avant/après l'appui ; il vient
+  confirmer la couleur du cœur (jamais seul : il faut aussi une hausse d'orange).
+- Suivre (profil des Shorts) : ouverture du profil, lecture du bouton, appui et retour raccourcis. L'attente maximale du bouton
+  reste de 45 s (il arrive parfois après ~20 s).
+
+## Nouveautés 1.9.6 : j'aime Vidéo plus sûr, vitesse maximale
+
+- **J'aime du mode Vidéo** (même logique que Courte : jamais d'appui à l'aveugle, vérification par la couleur, essais multiples) :
+  - la page vidéo est reconnue même sans la zone « Add a public comment » (compteurs de la rangée des boutons, ou bouton j'aime par
+    sa description en haut de page) ;
+  - si la carte ne s'ouvre pas : nouvel appui sur la miniature puis sur le titre ;
+  - jusqu'à **4 appuis** avec 3 méthodes (appui court, appui long, appui sur le compteur), mais **toujours après une relecture de la
+    couleur** : un cœur déjà orange (ou en hausse nette de ≥ 10 % par rapport à avant l'appui) n'est plus jamais retouché.
+- **Vitesse** : attente min/max acceptée jusqu'à **0,05 s** (valeur par défaut des nouvelles installations : 0,1 s) ; défilement,
+  vérification, lecture d'écran et boucle principale raccourcis. Limite physique : Android espace les captures d'écran d'~0,33 s,
+  et chaque j'aime en demande 2 (avant / après).
+
 ## Nouveautés 1.9.5 : compteurs alignés, tâches par défaut
 
 - **Compteurs** : un j'aime « envoyé sans erreur mais non vérifiable » est désormais compté dans le total (avant, il était
