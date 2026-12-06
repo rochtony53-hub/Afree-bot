@@ -17,8 +17,8 @@ android {
         applicationId 'mg.afreebot'
         minSdk 24
         targetSdk 34
-        versionCode 21
-        versionName '1.9.9'
+        versionCode 26
+        versionName '1.9.14'
     }
 
     if (useKs) {

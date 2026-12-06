@@ -120,7 +120,7 @@ final class TextRules {
     // ---- Modes Video / Chaine (onglets Videos et Channels) ----
 
     private static final java.util.regex.Pattern VIDEO_INFO_RE = java.util.regex.Pattern.compile(
-            ".*\\d\\s*(likes?|j'aime)\\b.*\\d\\s*(comments?|commentaires?)\\b.*");
+            ".*\\d\\s*(?:mentions?\\s+)?(?:likes?|j'aime)\\b.*\\d\\s*(?:comments?|commentaires?|comm\\b)\\S*.*");
     private static final java.util.regex.Pattern FOLLOWERS_RE = java.util.regex.Pattern.compile(
             "^[0-9][0-9.,\\s]*[km]?\\s*(followers?|abonn\u00e9s?|abonnes?)$");
     private static final java.util.regex.Pattern COUNT_ONLY_RE = java.util.regex.Pattern.compile(
@@ -140,6 +140,36 @@ final class TextRules {
             if (i >= 0 && i < cut) cut = i;
         }
         return t.substring(0, cut).trim();
+    }
+
+    /**
+     * Version tolerante (autre langue de l'application) : une ligne avec au moins un separateur (\u2022 \u00b7 |) et
+     * au moins deux nombres, ex. "playgame \u2022 2 j'aime \u2022 0 bình luận". N'est utilisee que si aucune ligne stricte n'existe.
+     */
+    static boolean isVideoInfoLineLoose(String t) {
+        if (t == null || t.length() > 120) return false;
+        int seps = 0;
+        for (int i = 0; i < t.length(); i++) {
+            char c = t.charAt(i);
+            if (c == '\u2022' || c == '\u00b7' || c == '|') seps++;
+        }
+        if (seps < 1) return false;
+        int groups = 0;
+        boolean in = false;
+        for (int i = 0; i < t.length(); i++) {
+            boolean d = Character.isDigit(t.charAt(i));
+            if (d && !in) groups++;
+            in = d;
+        }
+        return groups >= 2;
+    }
+
+    private static final java.util.regex.Pattern FOLLOWERS_LOOSE_RE = java.util.regex.Pattern.compile(
+            "^[0-9][0-9.,]*\\s?[km]?\\s+\\p{L}+$");
+
+    /** Version tolerante d'une ligne de chaine : un nombre suivi d'un seul mot, ex. "116 seguidores". */
+    static boolean isFollowersLineLoose(String t) {
+        return t != null && t.length() <= 30 && FOLLOWERS_LOOSE_RE.matcher(t.trim()).matches();
     }
 
     /** Ligne d'une chaine dans la liste Channels : "116 followers". */

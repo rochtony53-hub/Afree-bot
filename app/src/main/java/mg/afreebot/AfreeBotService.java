@@ -131,6 +131,8 @@ public class AfreeBotService extends AccessibilityService {
     private int mode;                    // 0 = Shorts, 1 = onglet Videos, 2 = onglet Channels
     private final java.util.HashSet<Long> skipKeys = new java.util.HashSet<>();   // elements abandonnes (session)
     private int listWait, listTabTries, listEnd;
+    private long lastBackAt;            // dernier retour (fleche, X, retour systeme) envoye par le bot
+    private int selfExitTries;           // relances d'AFree apres une sortie provoquee par un retour
     private int unexpTries;            // pages inattendues (profil / chaine / video) : tentatives de retour
     private long lastListSig;
     private boolean scrollFirst;
@@ -140,6 +142,7 @@ public class AfreeBotService extends AccessibilityService {
     private float itemRatioBefore = -1f;
     private long itemStartedAt, itemClickAt;
     private long itemInfoBefore = -1L;
+    private boolean itemRestoring;       // mode sans capture : on remet un j'aime que nous venons de retirer
     private int itemLikeErrors;          // messages "Unable to update the like" rencontres sur cette video
     private int itemReads;
     private int itemTicks, itemStage, itemTaps, itemClickTick, itemOpenTries, itemArea;
@@ -349,6 +352,7 @@ public class AfreeBotService extends AccessibilityService {
         running = true;
         licenseCheckedAt = SystemClock.uptimeMillis();
         lastActAt = licenseCheckedAt;
+        noShotNoted = false;
         idleOkUntil = 0L;
         stallResets = 0;
         likeRetries = 0;
@@ -492,6 +496,7 @@ public class AfreeBotService extends AccessibilityService {
             }
             inTargetAt = now;
             leftTries = 0;
+            if (now - lastBackAt > 6000L) selfExitTries = 0;
             imeTicks = 0;
             return inApp(root);
         } finally {
@@ -507,6 +512,26 @@ public class AfreeBotService extends AccessibilityService {
     private long handleLeftTarget(String pkg, String target, long now) {
         boolean ours = pkg.equals(getPackageName()) || pkg.equals("com.android.systemui") || pkg.isEmpty();
         long sinceIn = now - inTargetAt;
+        // Sortie d'AFree provoquee par NOTRE retour (ex. 2 retours de suite) : on relance AFree tout de suite
+        if (now - lastBackAt <= 3500L && selfExitTries < 3) {
+            selfExitTries++;
+            boolean ok = false;
+            try {
+                Intent li = getPackageManager().getLaunchIntentForPackage(target);
+                if (li != null) {
+                    li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(li);
+                    ok = true;
+                }
+            } catch (Throwable t) {
+                log("Relance d'AFree impossible : " + t.getMessage());
+            }
+            setStatus(Lang.t("Retour vers AFree…", "Going back to AFree…"));
+            log("Sortie d'AFree provoquée par un retour (" + pkg + ") : relance d'AFree (" + (ok ? "ok" : "échec")
+                    + ", " + selfExitTries + "/3)");
+            lastBackAt = 0L;
+            return 1500;
+        }
         // Une application s'ouvre dans les 3,5 s qui suivent un de NOS appuis = clic sur une publicite.
         // Un navigateur / le Play Store qui s'ouvre dans les 15 s qui suivent la sortie d'AFree aussi.
         // Une fois le retour commence (leftTries > 0), on le poursuit. Les defilements ne comptent pas.
@@ -577,7 +602,8 @@ public class AfreeBotService extends AccessibilityService {
      * nouvel appui ; au 2e blocage de suite, on defile.
      */
     private boolean watchdog(long now) {
-        if (phase != PH_LIKE && phase != PH_PROBE && phase != PH_VERIFY && phase != PH_SWIPE) return false;
+        boolean listPhase = phase == PH_L_LIST || phase == PH_L_BACK;
+        if (!listPhase && phase != PH_LIKE && phase != PH_PROBE && phase != PH_VERIFY && phase != PH_SWIPE) return false;
         if (now < idleOkUntil || gestureBusy) return false;
         long limit = Math.max(20000L, prefs.maxDelayMs() * 2L + 10000L);
         if (now - lastActAt < limit) return false;
@@ -596,6 +622,14 @@ public class AfreeBotService extends AccessibilityService {
         noVideoStreak = 0;
         noVideoRescans = 0;
         likeRetries = 0;
+        if (listPhase) {
+            listWait = 0;
+            scrollFirst = true;                 // on reprend la liste par un petit defilement
+            backTries = 0;
+            phase = PH_L_LIST;
+            stallResets = n;
+            return true;
+        }
         phase = (n % 2 == 0) ? PH_SWIPE : PH_LIKE;
         stallResets = n;
         return true;
@@ -2148,8 +2182,9 @@ public class AfreeBotService extends AccessibilityService {
         boolean profile = TextRules.isProfileScreen(scr.texts);
         if (!profile && followAbandoned && classifyScreen(scr, false) != TextRules.KIND_VIDEO && backTries < 4) {
             // le profil n'a jamais ete reconnu mais l'ecran n'est pas la video : on recule (fleche d'abord)
+            if (backTries > 0 && SystemClock.uptimeMillis() - lastBackAt < 1600) return 250;
             backTries++;
-            boolean ok = (backTries % 2 == 1) ? clickBackArrow(scr) : performGlobalAction(GLOBAL_ACTION_BACK);
+            boolean ok = (backTries % 2 == 1) ? clickBackArrow(scr) : systemBack();
             log("Retour depuis un écran inconnu (" + ((backTries % 2 == 1) ? "flèche en haut" : "retour système")
                     + ", " + (ok ? "ok" : "échec") + ")");
             return 700;
@@ -2161,13 +2196,14 @@ public class AfreeBotService extends AccessibilityService {
             log("Retour au fil des vidéos");
             return 250;
         }
+        if (backTries > 0 && SystemClock.uptimeMillis() - lastBackAt < 1200) return 250;   // le profil est peut-etre deja en train de se fermer
         backTries++;
         if (backTries > 8) {
             stopInternal(Lang.t("bloqué sur un profil (retour impossible)", "stuck on a profile (cannot go back)"));
             return 1000;
         }
         // la fleche de retour en haut d'abord, puis le retour systeme en secours
-        boolean ok = (backTries % 2 == 1) ? clickBackArrow(scr) : performGlobalAction(GLOBAL_ACTION_BACK);
+        boolean ok = (backTries % 2 == 1) ? clickBackArrow(scr) : systemBack();
         log("Retour depuis le profil (" + ((backTries % 2 == 1) ? "flèche en haut" : "retour système")
                 + ", " + (ok ? "ok" : "échec") + ")");
         return 600;
@@ -2183,7 +2219,48 @@ public class AfreeBotService extends AccessibilityService {
     private static final class Cand {
         long key;
         String name = "";
-        int x, y, ax, ay;
+        String base = "";        // chaine / titre
+        String likesTok = "";    // "2" ou "1.2k" (ligne d'info de la carte)
+        String commTok = "";
+        int x, y, ax, ay, infoY;
+    }
+
+    private Cand curPick;        // carte ouverte en ce moment (modes Video / Chaine)
+
+    private static final java.util.regex.Pattern LIKES_TOK =
+            java.util.regex.Pattern.compile("(\\d[\\d.,]*\\s?[km]?)\\s*(?:mentions?\\s+)?(?:likes?|j'aime)\\b");
+    private static final java.util.regex.Pattern COMM_TOK =
+            java.util.regex.Pattern.compile("(\\d[\\d.,]*\\s?[km]?)\\s*(?:comments?|commentaires?)\\b");
+
+    private static String firstGroup(java.util.regex.Pattern p, String t) {
+        java.util.regex.Matcher m = p.matcher(t);
+        return m.find() ? m.group(1).replace(" ", "") : "";
+    }
+
+    /**
+     * Cle d'une video : chaine + titre + nombres de j'aime / commentaires de la carte. Plusieurs videos d'une meme chaine
+     * portent souvent le meme titre (« Vidéo sans titre ») : sans les nombres elles se masqueraient toutes les unes les autres.
+     */
+    private static long videoKey(String base, String likesTok, String commTok) {
+        return TextRules.keyOf("v2|" + base + "|" + likesTok + "|" + commTok);
+    }
+
+    /** Retient la video comme faite : etat actuel de la carte (deja aimee) ou etat apres notre j'aime (+1). */
+    private void markVideoDone(boolean liked) {
+        if (curKey == 0L) return;
+        skipKeys.add(curKey);                      // cette session : jamais reprise meme si la liste n'est pas rafraichie
+        Cand c = curPick;
+        if (c == null) {
+            prefs.markSeen(curKey);
+            return;
+        }
+        String lt = c.likesTok;
+        if (liked && lt.matches("\\d+")) {
+            try {
+                lt = String.valueOf(Long.parseLong(lt) + 1L);
+            } catch (NumberFormatException ignored) { }
+        }
+        prefs.markSeen(videoKey(c.base, lt, c.commTok));
     }
 
     private void resetList() {
@@ -2247,21 +2324,44 @@ public class AfreeBotService extends AccessibilityService {
     /** Cartes (Videos) ou lignes (Channels) visibles sur la liste, de haut en bas. */
     private ArrayList<Cand> collectCands(Screen s) {
         ArrayList<Cand> out = new ArrayList<>();
+        boolean anyStrict = false;
+        for (Item it : s.items) {
+            if (mode == Prefs.MODE_VIDEO ? TextRules.isVideoInfoLine(it.t) : TextRules.isFollowersLine(it.t)) {
+                anyStrict = true;
+                break;
+            }
+        }
+        final boolean loose = !anyStrict;      // application dans une autre langue : lecture tolerante
         for (Item it : s.items) {
             int cy = it.b.centerY();
-            if (mode == Prefs.MODE_VIDEO && TextRules.isVideoInfoLine(it.t)) {
-                if (cy < s.h * 0.30 || cy > s.h * 0.80) continue;
+            if (mode == Prefs.MODE_VIDEO && (loose ? TextRules.isVideoInfoLineLoose(it.t) : TextRules.isVideoInfoLine(it.t))) {
+                if (cy < s.h * 0.18 || cy > s.h * 0.90) continue;
                 Item title = itemAbove(s, it, 0.05f);
                 if (title == null || title.t.length() < 2) continue;
                 Cand c = new Cand();
                 c.name = TextRules.infoChannel(it.t) + " / " + title.t;
-                c.key = TextRules.keyOf("v|" + c.name);
+                c.base = c.name;
+                c.likesTok = firstGroup(LIKES_TOK, it.t);
+                c.commTok = firstGroup(COMM_TOK, it.t);
+                if (c.likesTok.isEmpty() || c.commTok.isEmpty()) {
+                    // autre libelle : on prend le 1er nombre apres chaque separateur (le nom de la chaine peut contenir des chiffres)
+                    String[] parts = it.t.split("[\\u2022\\u00b7|]");
+                    java.util.regex.Pattern num = java.util.regex.Pattern.compile("\\d[\\d.,]*[km]?");
+                    if (parts.length >= 3) {
+                        java.util.regex.Matcher m1 = num.matcher(parts[1]);
+                        java.util.regex.Matcher m2 = num.matcher(parts[2]);
+                        if (c.likesTok.isEmpty() && m1.find()) c.likesTok = m1.group();
+                        if (c.commTok.isEmpty() && m2.find()) c.commTok = m2.group();
+                    }
+                }
+                c.key = videoKey(c.base, c.likesTok, c.commTok);
                 c.x = title.b.centerX();
                 c.y = title.b.centerY();
                 c.ax = s.w / 2;                                  // miniature (essai de secours)
                 c.ay = cy - Math.round(s.h * 0.165f);
+                c.infoY = cy;
                 out.add(c);
-            } else if (mode == Prefs.MODE_CHANNEL && TextRules.isFollowersLine(it.t)) {
+            } else if (mode == Prefs.MODE_CHANNEL && (loose ? TextRules.isFollowersLineLoose(it.t) : TextRules.isFollowersLine(it.t))) {
                 if (cy < s.h * 0.10 || cy > s.h * 0.83) continue;
                 Item name = itemAbove(s, it, 0.045f);
                 if (name == null || name.t.isEmpty()) continue;
@@ -2278,6 +2378,14 @@ public class AfreeBotService extends AccessibilityService {
         java.util.Collections.sort(out, new java.util.Comparator<Cand>() {
             @Override public int compare(Cand a, Cand b) { return a.y - b.y; }
         });
+        if (mode == Prefs.MODE_VIDEO && !out.isEmpty()) {
+            // carte bien cadree (34 % - 78 %) de preference ; sinon, plutot une carte moins bien placee que « liste introuvable »
+            ArrayList<Cand> good = new ArrayList<>();
+            for (Cand c : out) {
+                if (c.infoY >= s.h * 0.34 && c.infoY <= s.h * 0.78) good.add(c);
+            }
+            if (!good.isEmpty()) return good;
+        }
         return out;
     }
 
@@ -2289,10 +2397,14 @@ public class AfreeBotService extends AccessibilityService {
     private boolean tapTab(Screen s) {
         for (Item it : s.items) {
             int cy = it.b.centerY();
-            if (cy < s.h * 0.80 || cy > s.h * 0.94) continue;
+            if (cy < s.h * 0.74 || cy > s.h * 0.99) continue;
+            String lt = it.t.trim();
             boolean hit = mode == Prefs.MODE_VIDEO
-                    ? (it.t.equals("videos") || it.t.equals("vidéos"))
-                    : (it.t.equals("channels") || it.t.equals("chaînes") || it.t.equals("chaines") || it.t.equals("canaux"));
+                    ? (lt.equals("video") || lt.equals("videos") || lt.equals("vidéo") || lt.equals("vidéos")
+                        || lt.equals("vídeos") || lt.equals("видео"))
+                    : (lt.equals("channel") || lt.equals("channels") || lt.equals("chaîne") || lt.equals("chaînes")
+                        || lt.equals("chaine") || lt.equals("chaines") || lt.equals("canal") || lt.equals("canales")
+                        || lt.equals("canais") || lt.equals("canaux") || lt.equals("канал") || lt.equals("каналы"));
             if (hit) return tap(it.b.centerX(), cy);
         }
         return false;
@@ -2371,6 +2483,7 @@ public class AfreeBotService extends AccessibilityService {
 
     /** Page inattendue (profil / chaine ouverts par erreur, ou video au lieu d'une chaine) : on en sort. */
     private long leaveUnexpected(Screen scr, String what, boolean useX) {
+        if (unexpTries > 0 && SystemClock.uptimeMillis() - lastBackAt < 1600) return 250;   // laisser l'ecran se mettre a jour
         unexpTries++;
         if (unexpTries > 10) {
             stopInternal(Lang.t("page inattendue impossible à quitter (" + what + ")", "cannot leave an unexpected page (" + what + ")"));
@@ -2387,18 +2500,36 @@ public class AfreeBotService extends AccessibilityService {
                     } catch (Throwable ignored) { }
                 }
                 if (!ok) ok = tap(scr.w * 0.935f, scr.h * 0.072f);
+                lastBackAt = SystemClock.uptimeMillis();
                 how = "X en haut à droite";
             } else {
                 ok = clickBackArrow(scr);
                 how = "flèche en haut à gauche";
             }
         } else {
-            ok = performGlobalAction(GLOBAL_ACTION_BACK);
+            ok = systemBack();
             how = "retour système";
         }
         log("Page inattendue (" + what + ") : retour (" + how + ", " + (ok ? "ok" : "échec") + ")");
         setStatus(Lang.t("Retour depuis une page inattendue…", "Leaving an unexpected page…"));
         return 600;
+    }
+
+    /** Resume des textes visibles (haut en bas) pour le Journal : permet de comprendre une liste non reconnue. */
+    private String dumpScreen(Screen s) {
+        ArrayList<Item> its = new ArrayList<>(s.items);
+        java.util.Collections.sort(its, new java.util.Comparator<Item>() {
+            @Override public int compare(Item a, Item b) { return a.b.centerY() - b.b.centerY(); }
+        });
+        StringBuilder sb = new StringBuilder();
+        int n = 0;
+        for (Item it : its) {
+            if (n >= 28 || sb.length() > 900) break;
+            String t = it.t.length() > 40 ? it.t.substring(0, 40) : it.t;
+            sb.append(Math.round(100f * it.b.centerY() / Math.max(1, s.h))).append("%:").append(t).append(" | ");
+            n++;
+        }
+        return sb.toString();
     }
 
     private long stepList(Screen scr) {
@@ -2434,9 +2565,13 @@ public class AfreeBotService extends AccessibilityService {
             listTabTries++;
             boolean ok = tapTab(scr);
             log("Onglet " + (mode == Prefs.MODE_VIDEO ? "Videos" : "Channels") + " : " + (ok ? "touché" : "introuvable"));
-            if (!ok && listTabTries % 3 == 0) performGlobalAction(GLOBAL_ACTION_BACK);
+            if (listTabTries == 1 || listTabTries == 5 || listTabTries == 10) log("Liste introuvable, textes vus : " + dumpScreen(scr));
+            if (!ok && listTabTries % 3 == 0 && (TextRules.isVideoDetail(scr.texts) || channelPageLike(scr))) {
+                clickBackArrow(scr);                 // jamais de retour systeme a l'aveugle : il ferait sortir d'AFree
+            }
             if (listTabTries > 12) {
-                stopInternal(Lang.t("liste introuvable (onglet Videos / Channels)", "list not found (Videos / Channels tab)"));
+                stopInternal(Lang.t("liste introuvable : ouvrez l'onglet Videos (ou Channels) dans AFree puis relancez",
+                        "list not found: open the Videos (or Channels) tab in AFree, then start again"));
                 return 1000;
             }
             return 1500;
@@ -2468,6 +2603,7 @@ public class AfreeBotService extends AccessibilityService {
         listEnd = 0;
         lastListSig = 0L;
         itemInit(pick.key, pick.name, pick.x, pick.y, pick.ax, pick.ay);
+        curPick = pick;
         boolean ok = tap(pick.x, pick.y);
         log("Ouverture : " + pick.name + " (" + (ok ? "ok" : "échec") + ")");
         setStatus((mode == Prefs.MODE_VIDEO ? Lang.t("Vidéo : ", "Video: ") : Lang.t("Chaîne : ", "Channel: ")) + pick.name);
@@ -2477,6 +2613,7 @@ public class AfreeBotService extends AccessibilityService {
 
     private void itemInit(long key, String name, int x, int y, int ax, int ay) {
         curKey = key;
+        curPick = null;
         curName = name;
         curX = x;
         curY = y;
@@ -2487,6 +2624,7 @@ public class AfreeBotService extends AccessibilityService {
         itemClickAt = itemStartedAt;
         itemInfoBefore = -1L;
         itemLikeErrors = 0;
+        itemRestoring = false;
         itemStage = 0;
         itemTaps = 0;
         itemClickTick = 0;
@@ -2505,7 +2643,7 @@ public class AfreeBotService extends AccessibilityService {
 
     /** Nombre de « N likes » affiche sous le titre de la video (-1 si absent) : preuve supplementaire apres l'appui. */
     private static final java.util.regex.Pattern LIKES_INFO =
-            java.util.regex.Pattern.compile("^(\\d[\\d.,]*)\\s*([km]?)\\s*likes?\\b.*");
+            java.util.regex.Pattern.compile("^(\\d[\\d.,]*)\\s*([km]?)\\s*(?:mentions?\\s+)?(?:likes?|j'aime)\\b.*");
 
     private long likesInfo(Screen scr) {
         for (String t : scr.texts) {
@@ -2513,8 +2651,7 @@ public class AfreeBotService extends AccessibilityService {
             if (!m.matches()) continue;
             try {
                 double v = Double.parseDouble(m.group(1).replace(',', '.'));
-                String u = m.group(2);
-                if (u.equals("k")) v *= 1000; else if (u.equals("m")) v *= 1000000;
+                if (m.group(2).length() > 0) return -1L;       // compteur abrege (1.2k) : un +1 serait invisible
                 return Math.round(v);
             } catch (NumberFormatException ignored) { }
         }
@@ -2636,10 +2773,12 @@ public class AfreeBotService extends AccessibilityService {
             return 200;
         }
         if (itemNoProbe || !canProbe()) {
-            // Sans la couleur du coeur on ne sait pas si la video est deja aimee : un appui la desaimerait
-            stopInternal(Lang.t("mode Vidéo : capture d'écran indisponible (Android 11 minimum)",
-                    "Videos mode: screenshot unavailable (Android 11 or later required)"));
-            return 1000;
+            // Sans capture d'ecran (Android < 11, ou capture refusee) : verification par le compteur « N likes »
+            if (!noShotNoted) {
+                noShotNoted = true;
+                log("Pas de capture d'écran : j'aime vérifié par le compteur « N likes » de la vidéo");
+            }
+            return stepVideoItemNoShot(scr, spot);
         }
         if (itemStage == 1) return itemReadLike(spot[0], spot[1], spot[2]);
         long wait = shotWait();
@@ -2653,6 +2792,66 @@ public class AfreeBotService extends AccessibilityService {
         itemStage = 1;
         if (itemInfoBefore < 0) itemInfoBefore = likesInfo(scr);
         return 80;
+    }
+
+    private boolean noShotNoted;
+
+    /**
+     * Mode Video sans capture d'ecran : on lit « N likes » avant l'appui puis apres.
+     * N+1 : j'aime donne. N-1 : la video etait deja aimee, on vient de retirer le j'aime, on le remet aussitot
+     * (jamais compte). Rien de lisible : on ne touche pas par securite.
+     */
+    private long stepVideoItemNoShot(Screen scr, int[] spot) {
+        long now = likesInfo(scr);
+        if (!itemClicked) {
+            if (now < 0) {
+                log("Compteur de j'aime illisible et pas de capture d'écran : on passe sans toucher (sécurité)");
+                return giveUpItem();
+            }
+            itemInfoBefore = now;
+            boolean ok = pressVideoLike(0, spot[0], spot[1], spot[2]);
+            itemClicked = true;
+            itemTaps = 1;
+            itemReads = 0;
+            log("Vidéo : j'aime touché (compteur " + now + ", " + (ok ? "ok" : "échec") + ")");
+            return 600;
+        }
+        if (now >= 0) {
+            if (itemRestoring) {
+                if (now >= itemInfoBefore) {
+                    log("J'aime remis (compteur " + now + ") : la vidéo était déjà aimée, non compté");
+                    markVideoDone(false);
+                    return finishItem();
+                }
+            } else if (now == itemInfoBefore + 1) {
+                sessionLikes++;
+                prefs.addLikes(1);
+                markVideoDone(true);
+                log("J'aime confirmé #" + sessionLikes + " : " + curName + " (compteur " + itemInfoBefore + " → " + now + ")");
+                return finishItem();
+            } else if (now == itemInfoBefore - 1) {
+                boolean ok = pressVideoLike(0, spot[0], spot[1], spot[2]);
+                itemRestoring = true;
+                itemTaps++;
+                itemReads = 0;
+                log("La vidéo était déjà aimée : on remet le j'aime (" + (ok ? "ok" : "échec") + ")");
+                return 700;
+            }
+        }
+        if (itemReads < 3) {              // le compteur met un instant a se mettre a jour : on relit avant de retoucher
+            itemReads++;
+            return 400;
+        }
+        itemReads = 0;
+        if (itemTaps < (itemRestoring ? 5 : 3)) {
+            boolean ok = pressVideoLike(itemTaps, spot[0], spot[1], spot[2]);
+            log("Compteur inchangé : nouvel appui " + (itemTaps + 1) + " (" + (ok ? "ok" : "échec") + ")");
+            itemTaps++;
+            return 600;
+        }
+        log(itemRestoring ? "Le j'aime n'a pas pu être remis (à vérifier à la main) : on passe"
+                : "J'aime non confirmé par le compteur : on passe (non compté)");
+        return giveUpItem();
     }
 
     /** Appui j'aime : 3 methodes differentes selon l'essai (appui court, appui long, appui sur le compteur). */
@@ -2690,7 +2889,7 @@ public class AfreeBotService extends AccessibilityService {
         if (!itemClicked) {
             if (orange) {
                 log("Vidéo déjà aimée (orange) : on ne touche pas");
-                if (curKey != 0L) prefs.markSeen(curKey);
+                markVideoDone(false);
                 return finishItem();
             }
             itemRatioBefore = ratio;
@@ -2707,7 +2906,7 @@ public class AfreeBotService extends AccessibilityService {
         if (orange || ratio - itemRatioBefore >= 0.10f || (infoUp && ratio - itemRatioBefore >= 0.03f)) {
             sessionLikes++;
             prefs.addLikes(1);
-            if (curKey != 0L) prefs.markSeen(curKey);
+            markVideoDone(true);
             log("J'aime confirmé #" + sessionLikes + " : " + curName + " (" + pct(itemRatioBefore) + " → " + pct(ratio) + ")");
             return finishItem();
         }
@@ -2806,6 +3005,11 @@ public class AfreeBotService extends AccessibilityService {
             log("Retour à la liste");
             return Math.min(randomDelayMs(), 8000L);
         }
+        long since = SystemClock.uptimeMillis() - lastBackAt;
+        // Un retour vient d'etre envoye : on laisse l'ecran se mettre a jour avant de rien refaire. Un 2e retour
+        // trop tot, sur la liste deja revenue, ferait sortir d'AFree (retour au bot).
+        if (backTries > 0 && since < 1600) return 250;
+        if (backTries > 0 && !detail && !page && since < 5000) return 300;   // ecran inconnu / en transition
         backTries++;
         if (backTries > 10) {
             stopInternal(Lang.t("retour à la liste impossible", "cannot go back to the list"));
@@ -2813,7 +3017,8 @@ public class AfreeBotService extends AccessibilityService {
         }
         boolean ok;
         String how;
-        if (backTries % 2 == 1) {
+        boolean stillPage = detail || page;
+        if (backTries % 2 == 1 || !stillPage) {
             if (detail || (mode == Prefs.MODE_VIDEO && !page)) {
                 ok = false;
                 if (scr.closeNode != null) {
@@ -2822,13 +3027,14 @@ public class AfreeBotService extends AccessibilityService {
                     } catch (Throwable ignored) { }
                 }
                 if (!ok) ok = tap(scr.w * 0.935f, scr.h * 0.072f);
+                lastBackAt = SystemClock.uptimeMillis();
                 how = "X en haut à droite";
             } else {
                 ok = clickBackArrow(scr);
                 how = "flèche en haut à gauche";
             }
         } else {
-            ok = performGlobalAction(GLOBAL_ACTION_BACK);
+            ok = systemBack();                       // la page est toujours la apres la fleche / le X
             how = "retour système";
         }
         log("Retour vers la liste (" + how + ", " + (ok ? "ok" : "échec") + ")");
@@ -3203,7 +3409,14 @@ public class AfreeBotService extends AccessibilityService {
         return 0;
     }
 
+    /** Retour systeme : a n'utiliser que si une page est encore affichee ; memorise l'heure (anti double retour). */
+    private boolean systemBack() {
+        lastBackAt = SystemClock.uptimeMillis();
+        return performGlobalAction(GLOBAL_ACTION_BACK);
+    }
+
     private boolean clickBackArrow(Screen sc) {
+        lastBackAt = SystemClock.uptimeMillis();
         boolean ok = false;
         if (sc.backNode != null) {
             try {

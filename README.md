@@ -59,6 +59,44 @@ compteur lu, bouton actualiser…). Collez-le pour comprendre pourquoi un télé
 
 Positions par défaut : ❤ X 91,4 % · Y 46,9 % ; ↻ X 90,7 % · Y 8,0 % (mesurées sur un écran 1080×2400).
 
+## Nouveautés 1.9.14 : plus de sortie d'AFree vers le bot (mode Chaîne / Vidéo)
+
+- Cause : après un abonnement, le bot revenait à la liste avec la flèche, puis envoyait un 2e « retour » système trop vite : la liste était déjà affichée, donc AFree se fermait et l'écran AfreeBot réapparaissait.
+- Un seul retour à la fois : le bot attend ~1,6 s que l'écran change avant d'en envoyer un autre ; le retour système n'est utilisé que si une page (profil / détail vidéo) est encore affichée.
+- Plus de retour système « à l'aveugle » quand l'onglet Vidéos / Chaînes n'est pas trouvé.
+- Filet de sécurité : si AFree se ferme juste après un retour du bot, AFree est relancé automatiquement (3 fois max) puis le travail reprend.
+
+## Nouveautés 1.9.13 : AFree en français (« 95 mentions J'aime »)
+
+- **Cause du « liste introuvable » chez les utilisateurs** (vue sur la vidéo envoyée) : AFree en français affiche les cartes
+  « Betto • 95 **mentions J'aime** • 0 commentaires ». Le bot cherchait « N likes / N j'aime » (sans « mentions ») et ne reconnaissait
+  aucune carte. Les lignes sont maintenant reconnues avec ou sans « mentions », « comm… » tronqué compris ; le compteur « N mentions
+  J'aime » de la page vidéo est lu aussi. Les nombres de la clé viennent de ce qui suit chaque séparateur (le nom de la chaîne
+  peut contenir des chiffres, ex. user_de47b6033aefcf08be47).
+- Tout ce qui est de la 1.9.12 est inclus (lecture tolérante, onglets multilingues, diagnostic dans le Journal).
+
+## Nouveautés 1.9.12 : « liste introuvable » (modes Vidéo / Chaîne)
+
+- **Lecture tolérante de la liste** : si aucune ligne « chaîne • N likes • M comments » n'est reconnue (application dans une autre
+  langue, texte découpé autrement), le bot accepte une ligne avec séparateur (• · |) et au moins deux nombres (Vidéo), ou « nombre +
+  un mot » (Chaîne). Les deux premiers nombres servent alors de clé de la vidéo.
+- **Plus de faux « liste introuvable »** : une carte hors de la zone idéale (34 %-78 %) est utilisée plutôt que rien.
+- **Onglets Videos / Channels** reconnus en plusieurs langues et cherchés plus bas dans l'écran (74 %-99 %).
+- **Journal** : quand la liste n'est pas trouvée, il note les textes vus à l'écran (haut en bas) ; le message d'arrêt dit d'ouvrir
+  l'onglet Videos (ou Channels) dans AFree puis de relancer.
+
+## Nouveautés 1.9.11 : mode Vidéo sans capture d'écran, clé unique par vidéo
+
+- **Mode Vidéo sur les téléphones sans capture d'écran** (Android 10 et moins, ou capture refusée/désactivée) : avant, le bot
+  s'arrêtait. Maintenant il vérifie le j'aime avec le compteur **« N likes »** affiché sous le titre : lu avant et après l'appui.
+  N+1 = j'aime donné ; N-1 = la vidéo était déjà aimée, le bot **remet aussitôt** le j'aime (non compté) ; compteur illisible ou
+  abrégé (1.2k) = il ne touche pas (sécurité). Il relit 3 fois avant de retoucher, jamais d'appui à l'aveugle.
+- **Clé unique par vidéo** : chaîne + titre + nombres de j'aime et de commentaires (les vidéos « Vidéo sans titre » d'une même
+  chaîne ne se masquent plus). Après un j'aime on mémorise l'état « +1 » ; une vidéo déjà aimée est mémorisée avec son état actuel.
+  L'ancienne mémoire des vidéos n'est plus utilisée dans ce mode (chaque vidéo déjà traitée est revérifiée une fois).
+- **Cadrage** : une carte n'est ouverte que si sa ligne d'info est dans 34 % - 78 % de la hauteur de l'écran.
+- **Anti-blocage** étendu aux listes Vidéo / Chaîne (sans geste ~20 s : petit défilement et reprise).
+
 ## Nouveautés 1.9.9 : plus de profil ouvert par un balayage
 
 - **Prévention** : le point de départ de chaque balayage (liste Vidéo / Chaîne, et fil des Shorts) est choisi **hors de tout petit

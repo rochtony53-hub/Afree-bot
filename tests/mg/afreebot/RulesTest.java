@@ -153,6 +153,18 @@ public class RulesTest {
         check("detail video : '2 likes \u2022 0 comments' sans chaine est quand meme une ligne info", TextRules.isVideoInfoLine("2 likes \u2022 0 comments"));
         check("titre n'est pas une ligne info", !TextRules.isVideoInfoLine("untitled video") && !TextRules.isVideoInfoLine("k\u00ednh c\u01b0\u1eddng l\u1ef1c"));
         check("chaine de la carte", "playgame".equals(TextRules.infoChannel("playgame \u2022 2 likes \u2022 0 comments")));
+        check("carte video en francais : Betto \u2022 95 mentions J'aime \u2022 0 commentaires",
+                TextRules.isVideoInfoLine("betto \u2022 95 mentions j'aime \u2022 0 commentaires")
+                && TextRules.isVideoInfoLine("user_de47b6033aefcf08be47 \u2022 8 mentions j'aime \u2022 0 comm\u2026")
+                && TextRules.isVideoInfoLine("8 mentions j'aime \u2022 0 commentaires"));
+        check("titre francais n'est pas une ligne info", !TextRules.isVideoInfoLine("vid\u00e9o sans titre"));
+        check("followers francais : abonn\u00e9s", TextRules.isFollowersLine("2.8k abonn\u00e9s") && TextRules.isFollowersLine("547 abonn\u00e9s")
+                && TextRules.isFollowersLine("6 abonn\u00e9s"));
+        check("info tolerante : autre langue", TextRules.isVideoInfoLineLoose("playgame \u2022 2 me gusta \u2022 0 comentarios")
+                && TextRules.isVideoInfoLineLoose("bob | 12 | 3") && !TextRules.isVideoInfoLineLoose("untitled video")
+                && !TextRules.isVideoInfoLineLoose("2 likes"));
+        check("chaine tolerante : autre langue", TextRules.isFollowersLineLoose("116 seguidores") && TextRules.isFollowersLineLoose("2.1k abonn\u00e9s")
+                && !TextRules.isFollowersLineLoose("catherine") && !TextRules.isFollowersLineLoose("12 jours de suite ici"));
         check("lignes followers", TextRules.isFollowersLine("116 followers") && TextRules.isFollowersLine("2.1k followers") && TextRules.isFollowersLine("0 followers") && TextRules.isFollowersLine("1 follower"));
         check("followers : pas un libelle seul", !TextRules.isFollowersLine("followers") && !TextRules.isFollowersLine("following") && !TextRules.isFollowersLine("catherine"));
         check("compteurs seuls", TextRules.isCountOnly("2") && TextRules.isCountOnly("0") && TextRules.isCountOnly("1.2k") && !TextRules.isCountOnly("00:00") && !TextRules.isCountOnly("2 likes"));
