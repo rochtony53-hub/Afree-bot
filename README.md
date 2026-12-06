@@ -59,6 +59,13 @@ compteur lu, bouton actualiser…). Collez-le pour comprendre pourquoi un télé
 
 Positions par défaut : ❤ X 91,4 % · Y 46,9 % ; ↻ X 90,7 % · Y 8,0 % (mesurées sur un écran 1080×2400).
 
+## Nouveautés 1.9.8 : message « Unable to update the like »
+
+- Le message d'AFree « Unable to update the like / Check your connection and try again… » est reconnu : le bot touche **OK**,
+  jette la lecture de couleur faite sous le message, relit le cœur une fois (le j'aime a pu être enregistré malgré le message :
+  alors il est compté) puis, s'il n'est pas orange, **passe à la vidéo suivante** sans retoucher (non compté, retenté à un
+  prochain passage). Valable aussi en mode Courte.
+
 ## Nouveautés 1.9.7 : modes Vidéo / Chaîne et suivi encore plus rapides
 
 - Les attentes des modes Vidéo et Chaîne sont maintenant calculées **en temps réel** (et non en nombre de passages), avec des

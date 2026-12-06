@@ -93,6 +93,11 @@ final class TextRules {
     /** Message d'erreur d'AFree (ex. "Unable to like the video / Please try again later."). */
     static boolean isLikeErrorDialog(java.util.List<String> texts) {
         for (String t : texts) {
+            if (t.contains("unable to update the like") || t.contains("like was saved")
+                    || t.contains("refresh the video first") || t.contains("unable to update like")
+                    || t.contains("impossible de mettre \u00e0 jour le j'aime")
+                    || t.contains("impossible de mettre a jour le j'aime")
+                    || t.contains("v\u00e9rifiez votre connexion") && t.contains("j'aime")) return true;
             if (t.contains("unable to like") || t.contains("try again later")
                     || t.contains("impossible d'aimer") || t.contains("r\u00e9essayer plus tard")
                     || t.contains("reessayer plus tard") || t.contains("r\u00e9essayez plus tard")

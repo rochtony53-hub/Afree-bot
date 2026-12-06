@@ -133,6 +133,11 @@ public class RulesTest {
         // ---- erreur d'envoi du commentaire + couleur du bouton Suivre ----
         check("Unable to post comment", TextRules.isPostErrorDialog(Arrays.asList("unable to post comment", "please try again in a moment.", "ok")));
         check("Please try again in a moment seul", TextRules.isPostErrorDialog(Arrays.asList("please try again in a moment.")));
+        check("Unable to update the like", TextRules.isLikeErrorDialog(Arrays.asList("unable to update the like",
+                "check your connection and try again. if the connection was interrupted, refresh the video first to check whether your like was saved.", "ok")));
+        check("Unable to update the like n'est pas erreur commentaire", !TextRules.isPostErrorDialog(Arrays.asList("unable to update the like",
+                "check your connection and try again. if the connection was interrupted, refresh the video first to check whether your like was saved.", "ok")));
+        check("pas d'erreur j'aime sur une page video normale", !TextRules.isLikeErrorDialog(Arrays.asList("2 likes \u2022 0 comments", "add a public comment")));
         check("erreur j'aime n'est pas erreur commentaire", !TextRules.isPostErrorDialog(Arrays.asList("unable to like the video", "please try again later.")));
         check("feuille de commentaires normale : pas d'erreur", !TextRules.isPostErrorDialog(Arrays.asList("commentaires", "write a comment")));
         check("erreur commentaire n'est pas erreur j'aime", !TextRules.isLikeErrorDialog(Arrays.asList("unable to post comment", "please try again in a moment.")));

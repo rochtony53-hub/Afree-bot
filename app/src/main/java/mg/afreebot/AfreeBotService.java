@@ -139,6 +139,7 @@ public class AfreeBotService extends AccessibilityService {
     private float itemRatioBefore = -1f;
     private long itemStartedAt, itemClickAt;
     private long itemInfoBefore = -1L;
+    private int itemLikeErrors;          // messages "Unable to update the like" rencontres sur cette video
     private int itemReads;
     private int itemTicks, itemStage, itemTaps, itemClickTick, itemOpenTries, itemArea;
     private boolean itemClicked, itemNoProbe;
@@ -2384,6 +2385,7 @@ public class AfreeBotService extends AccessibilityService {
         itemStartedAt = SystemClock.uptimeMillis();
         itemClickAt = itemStartedAt;
         itemInfoBefore = -1L;
+        itemLikeErrors = 0;
         itemStage = 0;
         itemTaps = 0;
         itemClickTick = 0;
@@ -2607,6 +2609,10 @@ public class AfreeBotService extends AccessibilityService {
         if (itemReads < 1) {            // on relit avant de retoucher (animation du cœur) : jamais d'appui a l'aveugle
             itemReads++;
             return 250;
+        }
+        if (itemLikeErrors > 0) {
+            log("AFree a refusé le j'aime (message d'erreur) : on passe à la vidéo suivante (non compté)");
+            return giveUpItem();
         }
         itemReads = 0;
         if (itemTaps < 4) {
@@ -3015,8 +3021,15 @@ public class AfreeBotService extends AccessibilityService {
                 if (phase == PH_VERIFY) phase = PH_LIKE;
                 log("J'aime refusé par AFree : non compté");
             }
+            if (phase == PH_L_ITEM) {
+                // mode Video : la lecture de couleur en cours a ete faite sous le message : on la jette
+                itemLikeErrors++;
+                blobToken++;
+                blobState = 0;
+                itemStage = 0;
+            }
             log("Message d'erreur fermé (" + (ok ? "ok" : "échec") + ")");
-            return 900;
+            return 500;
         }
         // 1a) "Unable to post comment" : OK, puis un 2e essai d'envoi ; au 2e echec le commentaire est abandonne (non compte)
         if (TextRules.isPostErrorDialog(sc.texts)) {
