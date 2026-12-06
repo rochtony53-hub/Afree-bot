@@ -59,6 +59,12 @@ compteur lu, bouton actualiser…). Collez-le pour comprendre pourquoi un télé
 
 Positions par défaut : ❤ X 91,4 % · Y 46,9 % ; ↻ X 90,7 % · Y 8,0 % (mesurées sur un écran 1080×2400).
 
+## Nouveautés 1.9.16 : Turbo avec vérification à chaque j'aime, bouton « Réessayer »
+
+- Mode Turbo (Shorts) : la vérification du j'aime est faite à CHAQUE vidéo (plus de j'aime retiré ou perdu sans le savoir). Seule la cadence est accélérée : la capture de vérification part ~170 ms après l'appui au lieu de 360 ms ; l'ancien « 1 vérification sur 6 » est supprimé.
+- Réseau lent / AFree qui ne charge pas (écran noir + roue, bouton « Réessayer » ou Retry en haut) : le bot appuie sur ce bouton puis laisse 2,5 s à AFree pour recharger, avant de défiler ou d'actualiser.
+- Cas observé chez un client (Galaxy A13, Android 13, AfreeBot 1.9.1) : AFree restait noir / en chargement. Mettre à jour vers la dernière version (attente de 45 s sur les profils, détection de blocage, actualisation du fil).
+
 ## Nouveautés 1.9.14 : plus de sortie d'AFree vers le bot (mode Chaîne / Vidéo)
 
 - Cause : après un abonnement, le bot revenait à la liste avec la flèche, puis envoyait un 2e « retour » système trop vite : la liste était déjà affichée, donc AFree se fermait et l'écran AfreeBot réapparaissait.

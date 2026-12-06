@@ -22,6 +22,13 @@ public class RulesTest {
         check("Shorts", TextRules.isShortsLabel("shorts"));
         check("Videos n'est pas Shorts", !TextRules.isShortsLabel("vid\u00e9os"));
 
+        // ---- bouton Reessayer (fil qui ne charge pas) ----
+        check("Reessayer", TextRules.isRetryLabel(TextRules.norm("R\u00e9essayer")));
+        check("Retry", TextRules.isRetryLabel(TextRules.norm("Retry")));
+        check("Try again", TextRules.isRetryLabel(TextRules.norm("Try again")));
+        check("phrase d'erreur n'est pas un bouton", !TextRules.isRetryLabel(TextRules.norm("R\u00e9essayez plus tard s'il vous pla\u00eet")));
+        check("Commentaires n'est pas Reessayer", !TextRules.isRetryLabel(TextRules.norm("Commentaires")));
+
         // ---- actualisation ----
         check("refresh", TextRules.isRefreshLabel("refresh"));
         check("Actualiser", TextRules.isRefreshLabel(TextRules.norm("Actualiser")));

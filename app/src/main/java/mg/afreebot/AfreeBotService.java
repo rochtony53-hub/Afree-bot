@@ -151,6 +151,7 @@ public class AfreeBotService extends AccessibilityService {
     private long settleUntil;            // envoi : delai d'attente avant de compter le commentaire
     private int followStage;             // suivre : 0 chercher le bouton, 1 lire sa couleur
     private static final long SHOT_GAP = 380;   // ecart minimal entre deux captures d'ecran (Android : ~333 ms)
+    private long lastRetryTapAt;        // dernier appui sur « Réessayer »
     private int likeRetries;             // j'aime : nouveaux essais sur la video courante
     private long lastActAt;              // dernier geste envoye (surveillance anti-blocage)
     private long idleOkUntil;            // attente voulue (pause, actualisation) : pas d'alerte avant
@@ -832,6 +833,10 @@ public class AfreeBotService extends AccessibilityService {
             setStatus(Lang.t("Lecture de l'écran…", "Reading the screen…"));
             return 300;
         }
+        if (!ad && tapRetryButton(curScreen)) {
+            noVideoRescans = 0;
+            return 2500;                       // AFree recharge : on lui laisse le temps (reseau lent)
+        }
         noVideoStreak++;
         setStatus(ad ? Lang.t("Publicité détectée : aucun clic", "Ad detected: no click")
                 : Lang.t("Pas de publication vidéo : aucun clic", "No video post: no click"));
@@ -853,6 +858,24 @@ public class AfreeBotService extends AccessibilityService {
         phase = PH_SWIPE;
         noVideoRescans = 0;
         return ad ? 900 : 400;
+    }
+
+    /** Fil vide / erreur reseau : bouton « Réessayer » (ou Retry) affiche par AFree -> on appuie dessus. */
+    private boolean tapRetryButton(Screen scr) {
+        if (scr == null) return false;
+        long now = SystemClock.uptimeMillis();
+        if (now - lastRetryTapAt < 4000L) return false;
+        for (Item it : scr.items) {
+            String s = TextRules.norm(it.t);
+            if (TextRules.isRetryLabel(s) && it.b.centerY() < scr.h * 0.92f) {
+                lastRetryTapAt = now;
+                boolean ok = tap(it.b.centerX(), it.b.centerY());
+                log("Bouton « " + it.t + " » détecté : appui (" + (ok ? "ok" : "échec") + ")");
+                setStatus(Lang.t("AFree ne charge pas : nouvel essai…", "AFree not loading: retrying…"));
+                return ok;
+            }
+        }
+        return false;
     }
 
     /** Fin du travail sur une video : actualiser si tout est deja fait depuis N videos, sinon suivante. */
@@ -1276,7 +1299,9 @@ public class AfreeBotService extends AccessibilityService {
     private long afterLike(boolean skipped) {
         if (vPending) {
             phase = PH_VERIFY;
-            return 360;
+            // Mode Turbo : la verification reste faite a CHAQUE j'aime (jamais de j'aime retire ou perdu sans le savoir),
+            // mais on la lance plus tot : le coeur devient orange en ~150 ms.
+            return (prefs.turbo() && mode == Prefs.MODE_SHORTS) ? 170 : 360;
         }
         phase = PH_LIKE;
         long d = randomDelayMs();

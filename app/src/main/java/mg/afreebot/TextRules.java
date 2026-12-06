@@ -66,6 +66,13 @@ final class TextRules {
             "refresh", "actualis", "recharg", "reload", "rafra"
     };
 
+    /** Bouton « Réessayer » / Retry / Try again affiche seul (libelle court, pas une phrase d'erreur). */
+    static boolean isRetryLabel(String s) {
+        if (s == null || s.isEmpty() || s.length() > 16) return false;
+        return s.equals("reessayer") || s.equals("r\u00e9essayer") || s.equals("retry") || s.equals("try again")
+                || s.equals("reessayez") || s.equals("r\u00e9essayez") || s.equals("reload");
+    }
+
     /** Vrai si le libelle (normalise) est celui d'un bouton d'actualisation. */
     static boolean isRefreshLabel(String s) {
         if (s == null || s.isEmpty() || s.length() > 24) return false;

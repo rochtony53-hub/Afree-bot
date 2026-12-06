@@ -85,6 +85,7 @@ public class MainActivity extends Activity {
     private CheckBox cbCoord;
     private CheckBox cbFast;
     private CheckBox cbDedupe;
+    private CheckBox cbTurbo;
     private CheckBox cbTaskLike;
     private CheckBox cbTaskFollow;
     private CheckBox cbTaskComment;
@@ -457,6 +458,16 @@ public class MainActivity extends Activity {
                 new int[]{c(R.color.green), c(R.color.muted)}));
         cbDedupe.setChecked(prefs.dedupe());
         settings.addView(cbDedupe, new LinearLayout.LayoutParams(MATCH, WRAP));
+        cbTurbo = new CheckBox(this);
+        cbTurbo.setText(t("Mode Turbo (Shorts) : cadence maximale, vérification du j'aime à chaque vidéo",
+                "Turbo mode (Shorts): maximum pace, like verified on every video"));
+        cbTurbo.setTextColor(c(R.color.text));
+        cbTurbo.setTextSize(13);
+        cbTurbo.setButtonTintList(new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{c(R.color.pink), c(R.color.muted)}));
+        cbTurbo.setChecked(prefs.turbo());
+        settings.addView(cbTurbo, new LinearLayout.LayoutParams(MATCH, WRAP));
         settings.addView(primaryButton(t("Enregistrer les réglages", "Save settings"), R.color.cyan, R.color.blue, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (saveSettings()) toast(t("Réglages enregistrés", "Settings saved"));
@@ -1502,6 +1513,7 @@ public class MainActivity extends Activity {
         prefs.saveRefresh((int) Math.round(refAfter), (int) Math.round(refX * 10), (int) Math.round(refY * 10));
         prefs.setFastMode(cbFast.isChecked());
         prefs.setDedupe(cbDedupe.isChecked());
+        prefs.setTurbo(cbTurbo.isChecked());
         prefs.saveTasks(cbTaskLike.isChecked(), cbTaskFollow.isChecked(), cbTaskComment.isChecked(),
                 cbTaskRandom.isChecked());
         prefs.setTaskShuffle(cbTaskShuffle.isChecked());
@@ -1528,6 +1540,7 @@ public class MainActivity extends Activity {
         fields.get("refresh_y").setText(fmt(Prefs.DEF_REFRESH_Y_PERMILLE / 10.0));
         cbFast.setChecked(Prefs.DEF_FAST_MODE);
         cbDedupe.setChecked(true);
+        cbTurbo.setChecked(true);
         cbTaskLike.setChecked(true);
         cbTaskFollow.setChecked(true);
         cbTaskComment.setChecked(true);

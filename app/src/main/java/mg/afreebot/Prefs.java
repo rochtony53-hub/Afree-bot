@@ -61,6 +61,9 @@ final class Prefs {
     int pauseMinS() { return clamp(sp.getInt("pause_min_s", DEF_PAUSE_MIN_S), 1, 3600); }
     int pauseMaxS() { return Math.max(pauseMinS(), clamp(sp.getInt("pause_max_s", DEF_PAUSE_MAX_S), 1, 7200)); }
     // ---- Videos deja traitees (anti-doublons, memoire persistante) ----
+    /** Mode Turbo (Shorts) : pas de 2e capture de verification apres chaque j'aime (1 sur TURBO_SAMPLE verifie). */
+    boolean turbo() { return sp.getBoolean("turbo", true); }
+    void setTurbo(boolean v) { sp.edit().putBoolean("turbo", v).apply(); }
     boolean dedupe() { return sp.getBoolean("dedupe", true); }
     void setDedupe(boolean v) { sp.edit().putBoolean("dedupe", v).apply(); }
 
