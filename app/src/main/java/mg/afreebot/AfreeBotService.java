@@ -131,6 +131,7 @@ public class AfreeBotService extends AccessibilityService {
     private int mode;                    // 0 = Shorts, 1 = onglet Videos, 2 = onglet Channels
     private final java.util.HashSet<Long> skipKeys = new java.util.HashSet<>();   // elements abandonnes (session)
     private int listWait, listTabTries, listEnd;
+    private int unexpTries;            // pages inattendues (profil / chaine / video) : tentatives de retour
     private long lastListSig;
     private boolean scrollFirst;
     private long curKey;
@@ -2297,15 +2298,107 @@ public class AfreeBotService extends AccessibilityService {
         return false;
     }
 
+    /** Petits elements cliquables (avatar rond, bouton, icone...) : un balayage ne doit jamais commencer dessus. */
+    private ArrayList<Rect> smallClickables() {
+        ArrayList<Rect> out = new ArrayList<>();
+        AccessibilityNodeInfo root = null;
+        try {
+            root = getRootInActiveWindow();
+            if (root != null) {
+                int[] sc = screen();
+                collectSmall(root, out, sc[0], sc[1], 0);
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            safeRecycle(root);
+        }
+        return out;
+    }
+
+    private void collectSmall(AccessibilityNodeInfo n, ArrayList<Rect> out, int w, int h, int depth) {
+        if (n == null || depth > 40 || out.size() > 200) return;
+        try {
+            if (n.isClickable() && n.isVisibleToUser()) {
+                Rect b = new Rect();
+                n.getBoundsInScreen(b);
+                if (b.width() > 0 && b.height() > 0 && b.width() < w * 0.34f && b.height() < h * 0.18f) out.add(b);
+            }
+            int cnt = n.getChildCount();
+            for (int i = 0; i < cnt; i++) {
+                AccessibilityNodeInfo c = n.getChild(i);
+                if (c != null) {
+                    collectSmall(c, out, w, h, depth + 1);
+                    safeRecycle(c);
+                }
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    /** Premier point de depart libre parmi les candidats (fractions de l'ecran) ; le 1er candidat est tire au hasard. */
+    private float[] safeStart(float[] xs, float[] ys) {
+        int[] sc = screen();
+        ArrayList<Rect> bad = smallClickables();
+        int m = Math.round(sc[0] * 0.025f);
+        for (float fy : ys) {
+            for (float fx : xs) {
+                int x = Math.round(sc[0] * fx);
+                int y = Math.round(sc[1] * fy);
+                boolean hit = false;
+                for (Rect r : bad) {
+                    if (x >= r.left - m && x <= r.right + m && y >= r.top - m && y <= r.bottom + m) { hit = true; break; }
+                }
+                if (!hit) return new float[]{x, y};
+            }
+        }
+        return new float[]{sc[0] * xs[0], sc[1] * ys[0]};
+    }
+
     private void scrollList() {
         int[] sc = screen();
-        float x = sc[0] * (0.50f + rnd.nextFloat() * 0.10f);
+        float r = rnd.nextFloat() * 0.10f;
+        float[] st = safeStart(new float[]{0.50f + r, 0.60f, 0.45f, 0.66f, 0.40f, 0.72f, 0.35f, 0.78f, 0.30f, 0.84f},
+                new float[]{0.70f, 0.64f, 0.76f, 0.58f});
         float frac = 0.30f + rnd.nextFloat() * 0.05f;           // « scroll kely » : un peu moins d'une carte
-        float y0 = sc[1] * 0.70f;
         Path p = new Path();
-        p.moveTo(x, y0);
-        p.lineTo(x, y0 - sc[1] * frac);
+        p.moveTo(st[0], st[1]);
+        p.lineTo(st[0], st[1] - sc[1] * frac);
         gesture(p, 450);
+    }
+
+    private boolean channelPageLike(Screen scr) {
+        return channelButton(scr) != null || TextRules.isProfileScreen(scr.texts);
+    }
+
+    /** Page inattendue (profil / chaine ouverts par erreur, ou video au lieu d'une chaine) : on en sort. */
+    private long leaveUnexpected(Screen scr, String what, boolean useX) {
+        unexpTries++;
+        if (unexpTries > 10) {
+            stopInternal(Lang.t("page inattendue impossible à quitter (" + what + ")", "cannot leave an unexpected page (" + what + ")"));
+            return 1000;
+        }
+        boolean ok;
+        String how;
+        if (unexpTries % 2 == 1) {
+            if (useX) {
+                ok = false;
+                if (scr.closeNode != null) {
+                    try {
+                        ok = scr.closeNode.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                    } catch (Throwable ignored) { }
+                }
+                if (!ok) ok = tap(scr.w * 0.935f, scr.h * 0.072f);
+                how = "X en haut à droite";
+            } else {
+                ok = clickBackArrow(scr);
+                how = "flèche en haut à gauche";
+            }
+        } else {
+            ok = performGlobalAction(GLOBAL_ACTION_BACK);
+            how = "retour système";
+        }
+        log("Page inattendue (" + what + ") : retour (" + how + ", " + (ok ? "ok" : "échec") + ")");
+        setStatus(Lang.t("Retour depuis une page inattendue…", "Leaving an unexpected page…"));
+        return 600;
     }
 
     private long stepList(Screen scr) {
@@ -2318,6 +2411,13 @@ public class AfreeBotService extends AccessibilityService {
             itemInit(0L, "", 0, 0, 0, 0);
             phase = PH_L_ITEM;
             return 200;
+        }
+        boolean detailNow = TextRules.isVideoDetail(scr.texts);
+        if (mode == Prefs.MODE_CHANNEL && detailNow && channelButton(scr) == null) {
+            return leaveUnexpected(scr, "vidéo", true);
+        }
+        if (mode == Prefs.MODE_VIDEO && !detailNow && channelPageLike(scr) && collectCands(scr).isEmpty()) {
+            return leaveUnexpected(scr, "profil / chaîne", false);
         }
         int max = prefs.maxLikes();
         if (mode == Prefs.MODE_VIDEO && max > 0 && sessionLikes >= max) {
@@ -2343,6 +2443,7 @@ public class AfreeBotService extends AccessibilityService {
         }
         listWait = 0;
         listTabTries = 0;
+        unexpTries = 0;
         if (scrollFirst) {
             scrollFirst = false;
             scrollList();
@@ -2503,6 +2604,10 @@ public class AfreeBotService extends AccessibilityService {
     private long stepVideoItem(AccessibilityNodeInfo root, Screen scr) {
         int[] spot = likeSpot(root, scr);
         boolean detail = TextRules.isVideoDetail(scr.texts) || (spot != null && collectCands(scr).isEmpty());
+        if (!detail && channelPageLike(scr) && collectCands(scr).isEmpty()) {
+            log("Un profil / une chaîne s'est ouvert au lieu de la vidéo : on revient");
+            return giveUpItem();
+        }
         if (!detail || spot == null) {
             if (!detail) {
                 // la carte ne s'est pas ouverte : miniature, puis titre
@@ -2637,6 +2742,10 @@ public class AfreeBotService extends AccessibilityService {
 
     private long stepChannelItem(Screen scr) {
         Item btn = channelButton(scr);
+        if (btn == null && TextRules.isVideoDetail(scr.texts)) {
+            log("Une vidéo s'est ouverte au lieu d'une chaîne : on revient");
+            return giveUpItem();
+        }
         if (btn == null) {
             if (itemOpenTries == 0 && itemMs() > 4000 && !collectCands(scr).isEmpty()) {
                 itemOpenTries++;                 // la ligne ne s'est pas ouverte : on retouche
@@ -2688,8 +2797,8 @@ public class AfreeBotService extends AccessibilityService {
 
     /** Retour vers la liste : X en haut a droite (video) ou fleche en haut a gauche (chaine), retour systeme en secours. */
     private long stepListBack(Screen scr) {
-        boolean detail = mode == Prefs.MODE_VIDEO && TextRules.isVideoDetail(scr.texts);
-        boolean page = mode == Prefs.MODE_CHANNEL && channelButton(scr) != null;
+        boolean detail = TextRules.isVideoDetail(scr.texts);
+        boolean page = !detail && channelPageLike(scr);
         if (!detail && !page && !collectCands(scr).isEmpty()) {
             phase = PH_L_LIST;
             scrollFirst = true;                    // petit defilement vers l'element suivant
@@ -2705,7 +2814,7 @@ public class AfreeBotService extends AccessibilityService {
         boolean ok;
         String how;
         if (backTries % 2 == 1) {
-            if (mode == Prefs.MODE_VIDEO) {
+            if (detail || (mode == Prefs.MODE_VIDEO && !page)) {
                 ok = false;
                 if (scr.closeNode != null) {
                     try {
@@ -3145,9 +3254,14 @@ public class AfreeBotService extends AccessibilityService {
         int[] sc = screen();
         float w = sc[0];
         float h = sc[1];
-        float x0 = w * (0.72f + rnd.nextFloat() * 0.10f);
+        float r = rnd.nextFloat() * 0.10f;
+        float yr = rnd.nextFloat() * 0.06f;
+        // depart du balayage : jamais sur un avatar / bouton (sinon le profil s'ouvre au lieu de defiler)
+        float[] st = safeStart(new float[]{0.72f + r, 0.62f, 0.52f, 0.42f, 0.32f, 0.82f},
+                new float[]{0.74f + yr, 0.70f, 0.78f, 0.66f});
+        float x0 = st[0];
         float x1 = x0 + w * (rnd.nextFloat() * 0.06f - 0.03f);
-        float y0 = h * (0.74f + rnd.nextFloat() * 0.06f);
+        float y0 = st[1];
         float y1 = h * (0.26f + rnd.nextFloat() * 0.06f);
         Path p = new Path();
         p.moveTo(x0, y0);

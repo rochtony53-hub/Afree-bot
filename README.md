@@ -59,6 +59,14 @@ compteur lu, bouton actualiser…). Collez-le pour comprendre pourquoi un télé
 
 Positions par défaut : ❤ X 91,4 % · Y 46,9 % ; ↻ X 90,7 % · Y 8,0 % (mesurées sur un écran 1080×2400).
 
+## Nouveautés 1.9.9 : plus de profil ouvert par un balayage
+
+- **Prévention** : le point de départ de chaque balayage (liste Vidéo / Chaîne, et fil des Shorts) est choisi **hors de tout petit
+  élément cliquable** (avatar rond, icône, bouton), pour qu'un défilement n'ouvre jamais un profil.
+- **Récupération** : si un profil / une chaîne s'ouvre quand on attend une liste ou une vidéo (ou une vidéo quand on attend une
+  chaîne), le bot le reconnaît, **revient** (flèche en haut à gauche, ✕ en haut à droite pour une vidéo, retour système en
+  alternance) et reprend la liste, au lieu de défiler sur la mauvaise page. Arrêt avec un message après 10 tentatives.
+
 ## Nouveautés 1.9.8 : message « Unable to update the like »
 
 - Le message d'AFree « Unable to update the like / Check your connection and try again… » est reconnu : le bot touche **OK**,
