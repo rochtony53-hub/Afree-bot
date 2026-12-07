@@ -59,6 +59,12 @@ compteur lu, bouton actualiser…). Collez-le pour comprendre pourquoi un télé
 
 Positions par défaut : ❤ X 91,4 % · Y 46,9 % ; ↻ X 90,7 % · Y 8,0 % (mesurées sur un écran 1080×2400).
 
+## Nouveautés 1.9.18 : licence de génération 2 (anciens jetons refusés)
+
+- AfreeBot n'accepte plus à l'activation les jetons distribués avant (génération 1) : message « Ce jeton est d'une ancienne génération… Demandez un nouveau jeton ». Seuls les jetons créés par **AfreeBot Admin 2.0 ou plus** (génération 2) s'activent.
+- Une licence déjà activée sur un téléphone n'est pas touchée : elle continue jusqu'à sa date de fin.
+- Format : l'octet de version du jeton passe à 3 (durée) et 4 (date limite), signé : on ne peut pas transformer un ancien jeton en jeton actuel. Les anciennes versions d'AfreeBot affichent « jeton illisible » pour les jetons de génération 2 (le client doit mettre à jour).
+
 ## Nouveautés 1.9.17 : longues sessions fiables, plus de j'aime retiré, Turbo optionnel
 
 - **Reprise automatique** : le bot ne s'arrête plus sur un blocage (liste introuvable, page ou profil impossible à quitter, feuille de commentaires, gestes refusés, erreurs internes). Il remet son état à zéro, relance AFree et repart du début du mode choisi ; il ne s'arrête qu'après 6 reprises en 10 minutes. Journal : « Reprise automatique n/6 : … ».

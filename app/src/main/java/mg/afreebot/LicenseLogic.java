@@ -20,6 +20,7 @@ final class LicenseLogic {
     static final int A_ALREADY_USED = 4;
     static final int A_CLOCK = 5;
     static final int A_DATE_PASSED = 7;
+    static final int A_OLD_TOKEN = 8;       // jeton de generation 1 : plus accepte (AfreeBot >= 1.9.18)
 
     static final long DAY_MS = 86400000L;
     static final long CLOCK_TOLERANCE_MS = 5 * 60 * 1000L;
@@ -59,6 +60,7 @@ final class LicenseLogic {
      * sans effet (on ne peut pas gagner de temps en le ressaisissant), refuse apres la date.
      */
     static int activate(State s, LicenseCodec.Token t, byte[] myDeviceTag, long now, long tzOffsetMs) {
+        if (t.legacy) return A_OLD_TOKEN;     // anciens jetons : plus d'activation (une licence deja active reste valable)
         if (t.isDeviceBound() && !Arrays.equals(t.device, myDeviceTag)) return A_WRONG_DEVICE;
         if (s.exp != 0L && now + CLOCK_TOLERANCE_MS < s.last) return A_CLOCK;
         if (t.absolute) {

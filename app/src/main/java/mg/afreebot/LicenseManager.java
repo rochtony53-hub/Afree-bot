@@ -45,6 +45,7 @@ final class LicenseManager {
     static final int A_CLOCK = LicenseLogic.A_CLOCK;
     static final int A_DATE_PASSED = LicenseLogic.A_DATE_PASSED;
     static final int A_NO_KEY = 6;
+    static final int A_OLD_TOKEN = LicenseLogic.A_OLD_TOKEN;
 
     static final long DAY_MS = LicenseLogic.DAY_MS;
     private static final String FILE = "afreebot_license";
@@ -223,6 +224,8 @@ final class LicenseManager {
                     "This token is reserved for another device.");
             case A_ALREADY_USED: return Lang.t("Ce jeton a déjà été utilisé. Demandez-en un nouveau.",
                     "This token has already been used. Ask for a new one.");
+            case A_OLD_TOKEN: return Lang.t("Ce jeton est d'une ancienne génération : cette version d'AfreeBot ne l'accepte plus. Demandez un nouveau jeton à l'administrateur.",
+                    "This token is from an older generation: this version of AfreeBot no longer accepts it. Ask the administrator for a new token.");
             case A_DATE_PASSED: return Lang.t("Ce jeton n'est plus valable : sa date limite est dépassée. Demandez-en un nouveau.",
                     "This token is no longer valid: its deadline has passed. Ask for a new one.");
             case A_CLOCK: return Lang.t("L'heure du téléphone a été reculée. Remettez l'heure exacte puis réessayez.",

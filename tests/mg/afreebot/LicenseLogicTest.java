@@ -14,6 +14,30 @@ public class LicenseLogicTest {
     }
 
     public static void main(String[] a) {
+        // --- anciens jetons (generation 1) : plus d'activation ; une licence deja active reste valable ---
+        {
+            byte[] anyDev = new byte[4];
+            byte[] idO = new byte[8]; Arrays.fill(idO, (byte) 5);
+            long now0 = 1_800_000_000_000L;
+            LicenseLogic.State so = new LicenseLogic.State();
+            LicenseCodec.Token oldDur = new LicenseCodec.Token(idO, 30, anyDev, true);
+            check("ancien jeton duree : refuse", LicenseLogic.activate(so, oldDur, anyDev, now0, 0L) == LicenseLogic.A_OLD_TOKEN);
+            check("ancien jeton : etat inchange", so.exp == 0L && so.used.isEmpty());
+            long dayO = (now0 / LicenseLogic.DAY_MS) + 20;
+            LicenseCodec.Token oldUntil = LicenseCodec.Token.until(idO, dayO, anyDev, true);
+            check("ancien jeton date : refuse", LicenseLogic.activate(so, oldUntil, anyDev, now0, 0L) == LicenseLogic.A_OLD_TOKEN);
+            check("ancien jeton date : etat inchange", so.exp == 0L);
+            check("ancien jeton lie a un autre appareil : refuse comme ancien",
+                    LicenseLogic.activate(so, new LicenseCodec.Token(idO, 7, new byte[]{9, 9, 9, 9}, true), anyDev, now0, 0L) == LicenseLogic.A_OLD_TOKEN);
+            // licence deja active (activee avec un jeton actuel) : un ancien jeton ne la modifie pas, elle continue
+            LicenseCodec.Token fresh = new LicenseCodec.Token(new byte[]{1, 1, 1, 1, 1, 1, 1, 1}, 10, anyDev, false);
+            check("jeton actuel : accepte", LicenseLogic.activate(so, fresh, anyDev, now0, 0L) == LicenseLogic.A_OK);
+            long expBefore = so.exp;
+            check("ancien jeton sur licence active : refuse", LicenseLogic.activate(so, oldDur, anyDev, now0 + 1000L, 0L) == LicenseLogic.A_OLD_TOKEN);
+            check("licence active inchangee par un ancien jeton", so.exp == expBefore
+                    && LicenseLogic.status(so, now0 + 2000L) == LicenseLogic.ACTIVE);
+        }
+
         byte[] any = new byte[4];
         byte[] me = {1, 2, 3, 4};
         byte[] other = {9, 9, 9, 9};
