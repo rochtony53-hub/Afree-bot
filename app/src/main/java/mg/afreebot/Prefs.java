@@ -61,51 +61,85 @@ final class Prefs {
     int pauseMinS() { return clamp(sp.getInt("pause_min_s", DEF_PAUSE_MIN_S), 1, 3600); }
     int pauseMaxS() { return Math.max(pauseMinS(), clamp(sp.getInt("pause_max_s", DEF_PAUSE_MAX_S), 1, 7200)); }
     // ---- Videos deja traitees (anti-doublons, memoire persistante) ----
-    /** Mode Turbo (Shorts) : pas de 2e capture de verification apres chaque j'aime (1 sur TURBO_SAMPLE verifie). */
-    boolean turbo() { return sp.getBoolean("turbo", true); }
+    /** Mode Turbo (Shorts), OPTIONNEL (defaut : non) : ~1 j'aime/s, verification d'1 j'aime sur 4 seulement. */
+    boolean turbo() { return sp.getBoolean("turbo", false); }
     void setTurbo(boolean v) { sp.edit().putBoolean("turbo", v).apply(); }
     boolean dedupe() { return sp.getBoolean("dedupe", true); }
     void setDedupe(boolean v) { sp.edit().putBoolean("dedupe", v).apply(); }
 
-    private java.util.ArrayList<String> listOf(String key) {
-        java.util.ArrayList<String> l = new java.util.ArrayList<>();
-        String s = sp.getString(key, "");
-        if (s != null && !s.isEmpty()) {
-            for (String p : s.split(",")) if (!p.isEmpty()) l.add(p);
+    // Memoire des videos : ensemble en memoire (recherche instantanee), enregistre toutes les 15 entrees
+    // et a l'arret (flushMemory). Grande capacite : sur une longue session le fil boucle et une video deja
+    // aimee ne doit JAMAIS etre oubliee (un 2e appui retirerait le j'aime).
+    private static final int MAX_KEYS = 8000;
+    private static final int FLUSH_EVERY = 15;
+    private final java.util.HashMap<String, java.util.LinkedHashSet<String>> memSets = new java.util.HashMap<>();
+    private final java.util.HashMap<String, String> memRaw = new java.util.HashMap<>();
+    private final java.util.HashMap<String, Integer> memPending = new java.util.HashMap<>();
+
+    private synchronized java.util.LinkedHashSet<String> setOf(String key) {
+        String raw = sp.getString(key, "");
+        if (raw == null) raw = "";
+        java.util.LinkedHashSet<String> set = memSets.get(key);
+        String known = memRaw.get(key);
+        if (set == null || known == null || !known.equals(raw)) {     // 1re lecture, ou memoire modifiee ailleurs (remise a zero)
+            set = new java.util.LinkedHashSet<>();
+            if (!raw.isEmpty()) {
+                for (String p : raw.split(",")) if (!p.isEmpty()) set.add(p);
+            }
+            memSets.put(key, set);
+            memRaw.put(key, raw);
+            memPending.put(key, 0);
         }
-        return l;
+        return set;
     }
 
-    private void saveList(String key, java.util.ArrayList<String> l) {
-        while (l.size() > 400) l.remove(0);
+    private synchronized void persist(String key) {
+        java.util.LinkedHashSet<String> set = setOf(key);
+        while (set.size() > MAX_KEYS) {
+            java.util.Iterator<String> it = set.iterator();
+            it.next();
+            it.remove();
+        }
         StringBuilder b = new StringBuilder();
-        for (String p : l) {
+        for (String p : set) {
             if (b.length() > 0) b.append(',');
             b.append(p);
         }
-        sp.edit().putString(key, b.toString()).apply();
+        String out = b.toString();
+        sp.edit().putString(key, out).apply();
+        memRaw.put(key, out);
+        memPending.put(key, 0);
     }
 
-    private boolean keyHas(String key, long k) { return listOf(key).contains(Long.toHexString(k)); }
+    /** Enregistre les entrees en attente (appele a l'arret du bot). */
+    synchronized void flushMemory() {
+        for (String key : new String[]{"seen", "commented", "followed"}) {
+            Integer p = memPending.get(key);
+            if (p != null && p > 0) persist(key);
+        }
+    }
 
-    private void keyAdd(String key, long k) {
-        java.util.ArrayList<String> l = listOf(key);
+    private synchronized boolean keyHas(String key, long k) { return setOf(key).contains(Long.toHexString(k)); }
+
+    private synchronized void keyAdd(String key, long k) {
+        java.util.LinkedHashSet<String> set = setOf(key);
         String h = Long.toHexString(k);
-        l.remove(h);
-        l.add(h);
-        saveList(key, l);
+        set.remove(h);
+        set.add(h);                         // le plus recent en dernier
+        int p = (memPending.get(key) == null ? 0 : memPending.get(key)) + 1;
+        memPending.put(key, p);
+        if (p >= FLUSH_EVERY || set.size() > MAX_KEYS) persist(key);
     }
 
-    private void keyRemove(String key, long k) {
-        java.util.ArrayList<String> l = listOf(key);
-        l.remove(Long.toHexString(k));
-        saveList(key, l);
+    private synchronized void keyRemove(String key, long k) {
+        java.util.LinkedHashSet<String> set = setOf(key);
+        if (set.remove(Long.toHexString(k))) persist(key);
     }
 
     boolean hasSeen(long sig) { return keyHas("seen", sig); }
     void markSeen(long sig) { keyAdd("seen", sig); }
     void forgetSeen(long sig) { keyRemove("seen", sig); }
-    int seenCount() { return listOf("seen").size(); }
+    int seenCount() { return setOf("seen").size(); }
 
     /** Videos deja commentees / comptes deja suivis (evite de recommencer quand le fil boucle). */
     boolean hasCommented(long k) { return keyHas("commented", k); }
@@ -115,7 +149,7 @@ final class Prefs {
 
     /** Efface toute la memoire des videos (j'aime, commentaires, suivis) : retourne le nombre d'entrees. */
     int clearSeen() {
-        int n = listOf("seen").size() + listOf("commented").size() + listOf("followed").size();
+        int n = setOf("seen").size() + setOf("commented").size() + setOf("followed").size();
         sp.edit().putString("seen", "").putString("commented", "").putString("followed", "").apply();
         return n;
     }
@@ -125,8 +159,8 @@ final class Prefs {
     /** Ordre des taches melange video par video (defaut : oui). */
     boolean taskShuffle() { return sp.getBoolean("task_shuffle", true); }
     void setTaskShuffle(boolean v) { sp.edit().putBoolean("task_shuffle", v).apply(); }
-    boolean taskFollow() { return sp.getBoolean("task_follow", false); }   // par defaut : j'aime + commentaires
-    boolean taskComment() { return sp.getBoolean("task_comment", true); }
+    boolean taskFollow() { return sp.getBoolean("task_follow", false); }
+    boolean taskComment() { return sp.getBoolean("task_comment", false); }   // defaut : j'aime seul
     boolean taskRandom() { return sp.getBoolean("task_random", false); }
 
     void saveTasks(boolean like, boolean follow, boolean comment, boolean random) {
@@ -222,7 +256,8 @@ final class Prefs {
         setDedupe(true);
         clearLikeCalibration();
         saveRefresh(DEF_REFRESH_AFTER, DEF_REFRESH_X_PERMILLE, DEF_REFRESH_Y_PERMILLE);
-        saveTasks(true, true, true, false);
+        saveTasks(true, false, false, false);
+        setTurbo(false);
         setTaskShuffle(true);
         setCommentsText("");
         clearLikedRef();

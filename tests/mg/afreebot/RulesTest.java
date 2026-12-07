@@ -22,6 +22,15 @@ public class RulesTest {
         check("Shorts", TextRules.isShortsLabel("shorts"));
         check("Videos n'est pas Shorts", !TextRules.isShortsLabel("vid\u00e9os"));
 
+        // ---- AFree ferme : ecran d'accueil / boite systeme ----
+        check("lanceur Samsung", TextRules.isLauncherPackage("com.sec.android.app.launcher"));
+        check("lanceur Xiaomi", TextRules.isLauncherPackage("com.miui.home"));
+        check("lanceur Pixel", TextRules.isLauncherPackage("com.google.android.apps.nexuslauncher"));
+        check("boite systeme", TextRules.isLauncherPackage("android"));
+        check("AFree n'est pas un lanceur", !TextRules.isLauncherPackage("com.afree.app"));
+        check("WhatsApp n'est pas un lanceur", !TextRules.isLauncherPackage("com.whatsapp"));
+        check("vide n'est pas un lanceur", !TextRules.isLauncherPackage(""));
+
         // ---- bouton Reessayer (fil qui ne charge pas) ----
         check("Reessayer", TextRules.isRetryLabel(TextRules.norm("R\u00e9essayer")));
         check("Retry", TextRules.isRetryLabel(TextRules.norm("Retry")));

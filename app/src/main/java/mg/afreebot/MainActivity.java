@@ -459,8 +459,8 @@ public class MainActivity extends Activity {
         cbDedupe.setChecked(prefs.dedupe());
         settings.addView(cbDedupe, new LinearLayout.LayoutParams(MATCH, WRAP));
         cbTurbo = new CheckBox(this);
-        cbTurbo.setText(t("Mode Turbo (Shorts) : cadence maximale, vérification du j'aime à chaque vidéo",
-                "Turbo mode (Shorts): maximum pace, like verified on every video"));
+        cbTurbo.setText(t("Mode Turbo (Shorts) : ~1 j'aime par seconde, vérification d'un j'aime sur 4 seulement (désactivé par défaut)",
+                "Turbo mode (Shorts): ~1 like per second, only 1 like in 4 is verified (off by default)"));
         cbTurbo.setTextColor(c(R.color.text));
         cbTurbo.setTextSize(13);
         cbTurbo.setButtonTintList(new ColorStateList(
@@ -1540,10 +1540,10 @@ public class MainActivity extends Activity {
         fields.get("refresh_y").setText(fmt(Prefs.DEF_REFRESH_Y_PERMILLE / 10.0));
         cbFast.setChecked(Prefs.DEF_FAST_MODE);
         cbDedupe.setChecked(true);
-        cbTurbo.setChecked(true);
+        cbTurbo.setChecked(false);
         cbTaskLike.setChecked(true);
-        cbTaskFollow.setChecked(true);
-        cbTaskComment.setChecked(true);
+        cbTaskFollow.setChecked(false);
+        cbTaskComment.setChecked(false);
         cbTaskRandom.setChecked(false);
         cbTaskShuffle.setChecked(true);
         etComments.setText(TextRules.defaultCommentsText());

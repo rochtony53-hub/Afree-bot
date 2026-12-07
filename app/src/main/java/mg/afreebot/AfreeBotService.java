@@ -151,6 +151,16 @@ public class AfreeBotService extends AccessibilityService {
     private long settleUntil;            // envoi : delai d'attente avant de compter le commentaire
     private int followStage;             // suivre : 0 chercher le bouton, 1 lire sa couleur
     private static final long SHOT_GAP = 380;   // ecart minimal entre deux captures d'ecran (Android : ~333 ms)
+    private static final int TURBO_SAMPLE = 4;   // mode Turbo : 1 j'aime sur 4 est reverifie (capture apres l'appui)
+    private int turboStreak;             // j'aime Turbo consecutifs sans verification
+    private int turboOffUntil;           // Turbo suspendu tant que sessionLikes < cette valeur (apres un j'aime sans effet)
+    static volatile int sessionTurbo;    // j'aime envoyes en Turbo (non reverifies) pendant la session
+    private int probeConfirm;            // relectures de la couleur du coeur sur une video deja vue
+    private int recoverCount;            // reprises automatiques dans la fenetre courante
+    private long recoverWindowAt;
+    private long awaySince;              // depuis quand AFree n'est plus affiche (ecran d'accueil, plantage)
+    private int listUpNeeded;            // balayages vers le haut restant a faire apres une fin de liste
+    private int listEndCycles;           // fins de liste atteintes (modes Video / Chaine) : on recharge et on attend
     private long lastRetryTapAt;        // dernier appui sur « Réessayer »
     private int likeRetries;             // j'aime : nouveaux essais sur la video courante
     private long lastActAt;              // dernier geste envoye (surveillance anti-blocage)
@@ -384,6 +394,13 @@ public class AfreeBotService extends AccessibilityService {
         gestureBusy = false;
         sessionLikes = 0;
         sessionUnverified = 0;
+        sessionTurbo = 0;
+        turboStreak = 0;
+        turboOffUntil = 0;
+        recoverCount = 0;
+        recoverWindowAt = 0L;
+        awaySince = 0L;
+        listEndCycles = 0;
         sessionSwipes = 0;
         sessionComments = 0;
         sessionFollows = 0;
@@ -414,6 +431,7 @@ public class AfreeBotService extends AccessibilityService {
     private void stopInternal(String why) {
         boolean was = running;
         running = false;
+        try { if (prefs != null) prefs.flushMemory(); } catch (Throwable ignored) { }
         if (handler != null) handler.removeCallbacks(tick);
         hideMenu();
         hideOverlay();
@@ -437,10 +455,11 @@ public class AfreeBotService extends AccessibilityService {
             errors++;
             log("Erreur interne : " + t.getClass().getSimpleName() + " " + t.getMessage());
             if (errors >= 8) {
-                stopInternal(Lang.t("trop d'erreurs internes", "too many internal errors"));
-                return;
+                next = recover(Lang.t("trop d'erreurs internes", "too many internal errors"));
+                if (!running) return;
+            } else {
+                next = 2000;
             }
-            next = 2000;
         }
         if (running) handler.postDelayed(tick, Math.max(60L, next));
     }
@@ -467,8 +486,7 @@ public class AfreeBotService extends AccessibilityService {
             }
         }
         if (gestureFails >= 5) {
-            stopInternal(Lang.t("gestes refusés (vérifiez les réglages d'accessibilité)", "gestures refused (check the accessibility settings)"));
-            return 1000;
+            return recover(Lang.t("gestes refusés (vérifiez les réglages d'accessibilité)", "gestures refused (check the accessibility settings)"));
         }
 
         String target = prefs.targetPackage();
@@ -497,6 +515,7 @@ public class AfreeBotService extends AccessibilityService {
             }
             inTargetAt = now;
             leftTries = 0;
+            awaySince = 0L;
             if (now - lastBackAt > 6000L) selfExitTries = 0;
             imeTicks = 0;
             return inApp(root);
@@ -563,8 +582,89 @@ public class AfreeBotService extends AccessibilityService {
                     + how + " (" + (ok ? "ok" : "échec") + ", essai " + leftTries + "/6)");
             return 1500;
         }
+        // AFree ferme (plantage, tue par Android) : ecran d'accueil ou boite « l'application s'est arretee » au premier plan
+        if (TextRules.isLauncherPackage(pkg)) {
+            if (awaySince == 0L) awaySince = now;
+            if (now - awaySince >= 20000L) {
+                awaySince = 0L;
+                return recover(Lang.t("AFree n'est plus affiché (fermé ou planté)", "AFree is no longer displayed (closed or crashed)"));
+            }
+            setStatus(Lang.t("AFree fermé : relance dans quelques secondes…", "AFree closed: restarting shortly…"));
+            return 1500;
+        }
         setStatus(Lang.t("En pause : AFree n'est pas au premier plan", "Paused: AFree is not in the foreground"));
         return 1500;
+    }
+
+    /** Relance AFree (intent de lancement). */
+    private boolean relaunchTarget() {
+        try {
+            Intent li = getPackageManager().getLaunchIntentForPackage(prefs.targetPackage());
+            if (li != null) {
+                li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(li);
+                return true;
+            }
+        } catch (Throwable t) {
+            log("Relance d'AFree impossible : " + t.getMessage());
+        }
+        return false;
+    }
+
+    /**
+     * Reprise automatique : au lieu de s'arreter sur un blocage (liste introuvable, page impossible a quitter, erreurs,
+     * AFree ferme...), le bot remet son etat a zero, relance AFree et repart du debut du mode choisi. Il ne s'arrete
+     * qu'apres 6 reprises en 10 minutes (probleme qui ne se resout pas).
+     */
+    private long recover(String why) {
+        long now = SystemClock.uptimeMillis();
+        if (now - recoverWindowAt > 600000L) {
+            recoverWindowAt = now;
+            recoverCount = 0;
+        }
+        recoverCount++;
+        if (recoverCount > 6) {
+            stopInternal(why);
+            return 1000;
+        }
+        log("Reprise automatique " + recoverCount + "/6 : " + why);
+        setStatus(Lang.t("Reprise automatique (", "Automatic recovery (") + recoverCount + "/6)…");
+        planned = false;
+        tasksMask = 0;
+        vPending = false;
+        vStage = 0;
+        vRestoring = false;
+        probeState = 0;
+        probeToken++;
+        blobToken++;
+        blobState = 0;
+        likeRetries = 0;
+        noVideoStreak = 0;
+        noVideoRescans = 0;
+        followAbandoned = false;
+        unexpTries = 0;
+        backTries = 0;
+        closeTries = 0;
+        profileTries = 0;
+        leftTries = 0;
+        gestureBusy = false;
+        gestureFails = 0;
+        errors = 0;
+        nullRoots = 0;
+        stallResets = 0;
+        lastActAt = now;
+        idleOkUntil = now + 8000L;
+        if (mode == Prefs.MODE_SHORTS) {
+            phase = PH_ENTRY;
+            entryLeft = prefs.entryTaps();
+            entryWait = 0;
+            entryClicked = 0;
+        } else {
+            resetList();
+            phase = PH_L_LIST;
+        }
+        relaunchTarget();
+        return 3000;
     }
 
     private long inApp(AccessibilityNodeInfo root) {
@@ -904,6 +1004,7 @@ public class AfreeBotService extends AccessibilityService {
         probeX = p[0];
         probeY = p[1];
         probeRetried = 0;
+        probeConfirm = 0;
         return launchProbe(p[0], p[1], sig);
     }
 
@@ -984,6 +1085,16 @@ public class AfreeBotService extends AccessibilityService {
             } else {
                 shotFails = 0;
             }
+        }
+        if (probeState == 2 && ratio >= 0f && ratio < likedThreshold() && probeSig != 0L && prefs.dedupe()
+                && prefs.hasSeen(probeSig) && probeConfirm < 1 && canProbe()) {
+            // Video deja aimee d'apres la memoire, mais le coeur parait vide : AFree charge parfois l'etat du coeur
+            // apres l'affichage. On relit avant d'appuyer (un appui sur une video deja aimee retirerait le j'aime).
+            probeConfirm++;
+            probeState = 3;
+            probeRetryAt = SystemClock.uptimeMillis() + 550;
+            log("Vidéo déjà vue mais cœur pas orange (" + pct(ratio) + ") : relecture avant d'appuyer");
+            return 600;
         }
         probeState = 0;
         boolean skipped = doLike(root, probeSig, ratio);
@@ -1236,6 +1347,11 @@ public class AfreeBotService extends AccessibilityService {
 
         learner.report(vStrategy, out);
         prefs.setLikeStrategy(learner.locked());
+        turboStreak = 0;
+        if (out == TextRules.OUT_NO_EFFECT) {
+            turboOffUntil = sessionLikes + 10;
+            if (prefs.turbo()) log("Turbo suspendu pour 10 j'aime (un appui sans effet)");
+        }
         if (out == TextRules.OUT_LIKED) {
             sessionLikes++;
             prefs.addLikes(1);
@@ -1298,14 +1414,40 @@ public class AfreeBotService extends AccessibilityService {
     /** Apres le traitement du j'aime : verification, puis taches suivantes (commentaires, suivre) ou video suivante. */
     private long afterLike(boolean skipped) {
         if (vPending) {
+            if (turboOk()) return turboFinish();
             phase = PH_VERIFY;
-            // Mode Turbo : la verification reste faite a CHAQUE j'aime (jamais de j'aime retire ou perdu sans le savoir),
-            // mais on la lance plus tot : le coeur devient orange en ~150 ms.
-            return (prefs.turbo() && mode == Prefs.MODE_SHORTS) ? 170 : 360;
+            return 360;
         }
         phase = PH_LIKE;
         long d = randomDelayMs();
         return skipped ? Math.min(d, 600L) : d;
+    }
+
+    /**
+     * Mode Turbo (option, desactive par defaut ; Shorts uniquement) : la couleur du coeur AVANT l'appui a ete lue et le
+     * coeur n'etait pas orange, donc l'appui ne peut pas retirer un j'aime. On saute la capture de verification (la plus
+     * lente) et on passe a la video suivante : ~1 j'aime par seconde. 1 j'aime sur TURBO_SAMPLE est tout de meme verifie ;
+     * un j'aime sans effet suspend le Turbo pour les 10 j'aime suivants.
+     */
+    private boolean turboOk() {
+        if (!prefs.turbo() || mode != Prefs.MODE_SHORTS || vRestoring) return false;
+        if (sessionLikes < turboOffUntil || turboStreak >= TURBO_SAMPLE - 1) return false;
+        return vRatioBefore >= 0f && vRatioBefore < likedThreshold();
+    }
+
+    private long turboFinish() {
+        vPending = false;
+        vStage = 0;
+        turboStreak++;
+        sessionTurbo++;
+        sessionLikes++;
+        prefs.addLikes(1);
+        outcome = 1;
+        refreshStreak = 0;
+        if (vSig != 0L) prefs.markSeen(vSig);
+        log("J'aime turbo #" + sessionLikes + " (cœur " + pct(vRatioBefore) + " avant l'appui, non revérifié)");
+        phase = PH_LIKE;
+        return randomDelayMs();
     }
 
     /** Bouton d'actualisation : tout en haut de l'ecran, a droite. */
@@ -1916,8 +2058,7 @@ public class AfreeBotService extends AccessibilityService {
         }
         closeTries++;
         if (closeTries > 8) {
-            stopInternal(Lang.t("feuille de commentaires impossible à fermer", "cannot close the comments sheet"));
-            return 1000;
+            return recover(Lang.t("feuille de commentaires impossible à fermer", "cannot close the comments sheet"));
         }
         boolean ok = (closeTries % 2 == 1) ? clickCloseSheet(scr) : performGlobalAction(GLOBAL_ACTION_BACK);
         log("Fermeture des commentaires (" + ((closeTries % 2 == 1) ? "bouton ✕" : "retour système")
@@ -2224,8 +2365,7 @@ public class AfreeBotService extends AccessibilityService {
         if (backTries > 0 && SystemClock.uptimeMillis() - lastBackAt < 1200) return 250;   // le profil est peut-etre deja en train de se fermer
         backTries++;
         if (backTries > 8) {
-            stopInternal(Lang.t("bloqué sur un profil (retour impossible)", "stuck on a profile (cannot go back)"));
-            return 1000;
+            return recover(Lang.t("bloqué sur un profil (retour impossible)", "stuck on a profile (cannot go back)"));
         }
         // la fleche de retour en haut d'abord, puis le retour systeme en secours
         boolean ok = (backTries % 2 == 1) ? clickBackArrow(scr) : systemBack();
@@ -2290,6 +2430,8 @@ public class AfreeBotService extends AccessibilityService {
 
     private void resetList() {
         skipKeys.clear();
+        listUpNeeded = 0;
+        listEndCycles = 0;
         listWait = 0;
         listTabTries = 0;
         listEnd = 0;
@@ -2511,8 +2653,7 @@ public class AfreeBotService extends AccessibilityService {
         if (unexpTries > 0 && SystemClock.uptimeMillis() - lastBackAt < 1600) return 250;   // laisser l'ecran se mettre a jour
         unexpTries++;
         if (unexpTries > 10) {
-            stopInternal(Lang.t("page inattendue impossible à quitter (" + what + ")", "cannot leave an unexpected page (" + what + ")"));
-            return 1000;
+            return recover(Lang.t("page inattendue impossible à quitter (" + what + ")", "cannot leave an unexpected page (" + what + ")"));
         }
         boolean ok;
         String how;
@@ -2595,15 +2736,23 @@ public class AfreeBotService extends AccessibilityService {
                 clickBackArrow(scr);                 // jamais de retour systeme a l'aveugle : il ferait sortir d'AFree
             }
             if (listTabTries > 12) {
-                stopInternal(Lang.t("liste introuvable : ouvrez l'onglet Videos (ou Channels) dans AFree puis relancez",
-                        "list not found: open the Videos (or Channels) tab in AFree, then start again"));
-                return 1000;
+                return recover(Lang.t("liste introuvable : ouvrez l'onglet Videos (ou Channels) dans AFree",
+                        "list not found: open the Videos (or Channels) tab in AFree"));
             }
             return 1500;
         }
         listWait = 0;
         listTabTries = 0;
         unexpTries = 0;
+        if (listUpNeeded > 0) {
+            listUpNeeded--;
+            int[] sc0 = screen();
+            Path pu = new Path();
+            pu.moveTo(sc0[0] * 0.5f, sc0[1] * 0.30f);
+            pu.lineTo(sc0[0] * 0.5f, sc0[1] * 0.80f);
+            gesture(pu, 300);
+            return 700;
+        }
         if (scrollFirst) {
             scrollFirst = false;
             scrollList();
@@ -2618,8 +2767,18 @@ public class AfreeBotService extends AccessibilityService {
         if (pick == null) {
             if (sig == lastListSig) listEnd++; else { listEnd = 0; lastListSig = sig; }
             if (listEnd >= 3) {
-                stopInternal(Lang.t("fin de la liste : tout est déjà traité", "end of the list: everything is already done"));
-                return 1000;
+                // Fin de la liste : on ne s'arrete PAS. On recharge l'onglet, on remonte en haut et on attend de nouvelles
+                // videos (attente croissante, 20 s a 2 min) ; seule la memoire des videos deja traitees est conservee.
+                listEnd = 0;
+                lastListSig = 0L;
+                listEndCycles++;
+                skipKeys.clear();
+                long wait = Math.min(120000L, 20000L * listEndCycles);
+                listUpNeeded = 4;                  // au retour : on remonte en haut (le dernier balayage actualise la liste)
+                log("Fin de la liste (" + listEndCycles + ") : tout est déjà traité, nouvelle recherche dans " + (wait / 1000) + " s");
+                setStatus(Lang.t("Fin de la liste : attente de nouvelles vidéos (", "End of the list: waiting for new videos (") + (wait / 1000) + " s)");
+                idleOkUntil = SystemClock.uptimeMillis() + wait + 8000L;
+                return wait;
             }
             setStatus(Lang.t("Défilement de la liste…", "Scrolling the list…"));
             scrollList();
@@ -3037,8 +3196,7 @@ public class AfreeBotService extends AccessibilityService {
         if (backTries > 0 && !detail && !page && since < 5000) return 300;   // ecran inconnu / en transition
         backTries++;
         if (backTries > 10) {
-            stopInternal(Lang.t("retour à la liste impossible", "cannot go back to the list"));
-            return 1000;
+            return recover(Lang.t("retour à la liste impossible", "cannot go back to the list"));
         }
         boolean ok;
         String how;
@@ -3402,8 +3560,7 @@ public class AfreeBotService extends AccessibilityService {
         if (!inCommentFlow() && !inListFlow() && sheetOpen(sc)) {
             closeTries++;
             if (closeTries > 8) {
-                stopInternal(Lang.t("feuille de commentaires impossible à fermer", "cannot close the comments sheet"));
-                return 1000;
+                return recover(Lang.t("feuille de commentaires impossible à fermer", "cannot close the comments sheet"));
             }
             boolean ok = (closeTries % 2 == 1) ? clickCloseSheet(sc) : performGlobalAction(GLOBAL_ACTION_BACK);
             log("Feuille de commentaires ouverte par erreur : fermeture (" + (ok ? "ok" : "échec") + ")");
@@ -3414,8 +3571,7 @@ public class AfreeBotService extends AccessibilityService {
         if (!inFollowFlow() && !inListFlow() && TextRules.isProfileScreen(sc.texts)) {
             profileTries++;
             if (profileTries > 8) {
-                stopInternal(Lang.t("bloqué sur un profil (retour impossible)", "stuck on a profile (cannot go back)"));
-                return 1000;
+                return recover(Lang.t("bloqué sur un profil (retour impossible)", "stuck on a profile (cannot go back)"));
             }
             boolean ok;
             String how;

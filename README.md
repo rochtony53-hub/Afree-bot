@@ -59,6 +59,16 @@ compteur lu, bouton actualiser…). Collez-le pour comprendre pourquoi un télé
 
 Positions par défaut : ❤ X 91,4 % · Y 46,9 % ; ↻ X 90,7 % · Y 8,0 % (mesurées sur un écran 1080×2400).
 
+## Nouveautés 1.9.17 : longues sessions fiables, plus de j'aime retiré, Turbo optionnel
+
+- **Reprise automatique** : le bot ne s'arrête plus sur un blocage (liste introuvable, page ou profil impossible à quitter, feuille de commentaires, gestes refusés, erreurs internes). Il remet son état à zéro, relance AFree et repart du début du mode choisi ; il ne s'arrête qu'après 6 reprises en 10 minutes. Journal : « Reprise automatique n/6 : … ».
+- **AFree fermé ou planté** (écran d'accueil ou boîte système affichée plus de 20 s) : AFree est relancé automatiquement.
+- **Modes Vidéo / Chaîne : fin de liste** : plus d'arrêt « tout est déjà traité ». Le bot remonte en haut (balayage vers le bas = actualisation) et attend de nouvelles vidéos (20 s, puis jusqu'à 2 min).
+- **Mémoire des vidéos déjà aimées** : 400 → 8000 entrées, en mémoire vive (recherche instantanée), enregistrée toutes les 15 entrées et à l'arrêt. Avant, sur une longue session le fil bouclait et les vidéos anciennes étaient oubliées, donc ré-appuyées (j'aime retiré).
+- **Relecture avant d'appuyer** : si la mémoire dit « déjà aimée » mais que le cœur paraît vide (AFree charge parfois l'état du cœur avec retard), le bot relit la couleur 0,55 s plus tard avant de toucher.
+- **Mode Turbo** : ~1 j'aime par seconde, vérification d'un j'aime sur 4 seulement ; **désactivé par défaut** (à cocher dans les réglages).
+- **Tâches par défaut** : j'aime seul (commentaires et suivis décochés par défaut).
+
 ## Nouveautés 1.9.16 : Turbo avec vérification à chaque j'aime, bouton « Réessayer »
 
 - Mode Turbo (Shorts) : la vérification du j'aime est faite à CHAQUE vidéo (plus de j'aime retiré ou perdu sans le savoir). Seule la cadence est accélérée : la capture de vérification part ~170 ms après l'appui au lieu de 360 ms ; l'ancien « 1 vérification sur 6 » est supprimé.

@@ -534,6 +534,14 @@ final class TextRules {
         return false;
     }
 
+    /** Ecran d'accueil (lanceur) ou boite systeme (« l'application s'est arretee ») : AFree n'est plus affiche. */
+    static boolean isLauncherPackage(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        String p = pkg.toLowerCase(Locale.ROOT);
+        return p.equals("android") || p.contains("launcher") || p.endsWith(".home") || p.contains("trebuchet")
+                || p.equals("com.miui.home") || p.equals("com.sec.android.app.launcher");
+    }
+
     static boolean isImePackage(String pkg) {
         if (pkg == null) return false;
         String p = pkg.toLowerCase(Locale.ROOT);
