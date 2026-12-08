@@ -59,6 +59,17 @@ compteur lu, bouton actualiser…). Collez-le pour comprendre pourquoi un télé
 
 Positions par défaut : ❤ X 91,4 % · Y 46,9 % ; ↻ X 90,7 % · Y 8,0 % (mesurées sur un écran 1080×2400).
 
+## Nouveautés 1.9.22 : jeton avec HEURE limite (« jusqu'à 23h »)
+
+- Nouveau format de jeton (version 5) : date limite **+ heure limite** (par tranches de 10 min). Le jeton cesse de marcher à l'heure choisie ce jour-là (heure du téléphone du client, Madagascar = UTC+3), contrôlée aussi avec l'heure en ligne.
+- Les jetons sans heure (format 4, « fin de journée ») continuent de marcher comme avant.
+- Il faut cette version d'AfreeBot (1.9.22 ou plus) pour activer un jeton à heure limite ; l'Admin 2.2 l'indique.
+
+## Nouveautés 1.9.21 : aide « Paramètre restreint » (Android 13+)
+
+- L'assistant d'activation de l'accessibilité explique pas à pas comment lever le blocage « Paramètre restreint » (Infos de l'app → ⋮ → Autoriser les paramètres restreints), avec deux boutons : « 1 · Accessibilité » et « 2 · Infos de l'app ».
+- Au retour des réglages, si le service n'est toujours pas actif sur Android 13+, une fenêtre propose directement la solution (bouton « Autoriser » vers les Infos de l'app, puis « Réessayer »).
+
 ## Nouveautés 1.9.20 : date vérifiée EN LIGNE (horloge reculée + réinstallation sans effet)
 
 - **L'activation d'un jeton lit l'heure en ligne** (en-tête HTTP « Date » de google.com, cloudflare.com ou github.com, en HTTPS) et compare la date limite à CETTE heure, pas à celle du téléphone. Reculer l'horloge puis réinstaller ne permet donc plus de réactiver un jeton expiré.

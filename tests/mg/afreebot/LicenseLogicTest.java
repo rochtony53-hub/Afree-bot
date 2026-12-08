@@ -156,6 +156,25 @@ public class LicenseLogicTest {
         check("NetTime : date HTTP", NetTime.parseHttpDate("Tue, 08 Dec 2026 02:39:00 GMT") == 1796697540000L);
         check("NetTime : illisible", NetTime.parseHttpDate("n'importe quoi") == -1L && NetTime.parseHttpDate(null) == -1L);
 
+        // --- HEURE LIMITE (format 5) : « jusqu'a 23h » ---
+        LicenseCodec.Token t23 = LicenseCodec.Token.untilAt(id(20), day, 138, me);     // 23h00 le 30/12
+        long end23 = LicenseLogic.endMs(day, 138, tz);
+        check("23h00 locale = 20h00 UTC", end23 == ms(java.time.LocalDate.of(2026, 12, 30)) + 20 * 3600_000L);
+        LicenseLogic.State h1 = new LicenseLogic.State();
+        check("heure limite : activation avant", LicenseLogic.activate(h1, t23, me, dec28, tz) == LicenseLogic.A_OK && h1.exp == end23);
+        check("heure limite : actif a 22h59", LicenseLogic.status(h1, end23 - 60000L) == LicenseLogic.ACTIVE);
+        check("heure limite : expire a 23h00", LicenseLogic.status(h1, end23) == LicenseLogic.EXPIRED);
+        check("heure limite : 23h30 deja expire", LicenseLogic.status(h1, end23 + 30 * 60000L) == LicenseLogic.EXPIRED);
+        check("fin de journee (144) = ancien comportement", LicenseLogic.endMs(day, 144, tz) == endLocal);
+        check("heure limite deja passee le jour meme : refuse", LicenseLogic.activate(new LicenseLogic.State(), t23, me, end23 + 1000L, tz) == LicenseLogic.A_DATE_PASSED);
+        check("heure limite : refuse apres reinstallation tardive", LicenseLogic.activate(new LicenseLogic.State(), t23, me, end23 + 2 * D, tz) == LicenseLogic.A_DATE_PASSED);
+        check("heure limite : autre appareil refuse", LicenseLogic.activate(new LicenseLogic.State(), t23, other, dec28, tz) == LicenseLogic.A_WRONG_DEVICE);
+        check("heure limite : heure en ligne apres 23h : expire (horloge reculee)",
+                LicenseLogic.sync(h1, end23 + 60000L) && LicenseLogic.status(h1, dec28) == LicenseLogic.EXPIRED);
+        LicenseLogic.State h2 = new LicenseLogic.State();
+        LicenseLogic.activate(h2, until(21, day, me), me, dec28, tz);
+        check("sans heure : valable jusqu'a minuit (23h30 encore actif)", LicenseLogic.status(h2, end23 + 30 * 60000L) == LicenseLogic.ACTIVE);
+
         System.out.println("Licence : " + total + " verifications, " + fails + " echec(s)");
         System.exit(fails == 0 ? 0 : 1);
     }

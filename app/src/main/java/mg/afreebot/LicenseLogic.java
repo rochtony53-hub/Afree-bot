@@ -62,6 +62,11 @@ final class LicenseLogic {
         return (untilEpochDay + 1) * DAY_MS - tzOffsetMs;
     }
 
+    /** Fin d'un jeton a date + heure limite : minuit du jour + units x 10 min (144 = fin de journee), heure locale. */
+    static long endMs(long untilEpochDay, int units, long tzOffsetMs) {
+        return untilEpochDay * DAY_MS + units * LicenseCodec.UNIT_MS - tzOffsetMs;
+    }
+
     /**
      * Applique un jeton deja verifie (signature OK). Modifie state seulement si A_OK.
      *
@@ -78,7 +83,7 @@ final class LicenseLogic {
         if (!Arrays.equals(t.device, myDeviceTag)) return A_WRONG_DEVICE;
         if (now < clockFloorMs) return A_CLOCK;
         if (s.exp != 0L && now + CLOCK_TOLERANCE_MS < s.last) return A_CLOCK;
-        long end = endOfDayMs(t.untilEpochDay, tzOffsetMs);
+        long end = endMs(t.untilEpochDay, t.untilUnits, tzOffsetMs);
         if (now >= end) return A_DATE_PASSED;
         s.exp = Math.max(s.exp, end);
         s.act = now;

@@ -144,6 +144,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refresh();
+        maybeShowRestrictedHelp();
         ui.removeCallbacks(refresher);
         ui.postDelayed(refresher, 1000);
         startFloat();
@@ -1288,29 +1289,71 @@ public class MainActivity extends Activity {
         return false;
     }
 
+    /** Vrai apres l'ouverture des reglages d'accessibilite depuis notre assistant (pour aider si Android bloque). */
+    private boolean accessOpened;
+    private AlertDialog restrictedDialog;
+
     private void showAccessibilityDialog() {
+        final boolean modern = Build.VERSION.SDK_INT >= 33;      // Android 13+ : « Paramètre restreint »
+        String fr = "1. Touchez « 1 · Accessibilité » ci-dessous, puis « AfreeBot » dans les applications téléchargées.\n"
+                + "2. Touchez « Utiliser AfreeBot » et acceptez.\n";
+        String en = "1. Tap “1 · Accessibility” below, then “AfreeBot” among the downloaded apps.\n"
+                + "2. Tap “Use AfreeBot” and accept.\n";
+        if (modern) {
+            fr += "\nSi Android affiche « Paramètre restreint » (option grisée) :\n"
+                    + "a) Touchez OK.\n"
+                    + "b) Touchez « 2 · Infos de l'app » ci-dessous.\n"
+                    + "c) Touchez ⋮ (3 points, en haut à droite) → « Autoriser les paramètres restreints » et confirmez.\n"
+                    + "d) Revenez à « Accessibilité » et activez AfreeBot.\n"
+                    + "(Si ⋮ n'apparaît pas : essayez d'abord l'étape 1 une fois, fermez les Réglages, puis rouvrez « Infos de l'app ».)";
+            en += "\nIf Android shows “Restricted setting” (greyed out):\n"
+                    + "a) Tap OK.\n"
+                    + "b) Tap “2 · App info” below.\n"
+                    + "c) Tap ⋮ (3 dots, top right) → “Allow restricted settings” and confirm.\n"
+                    + "d) Go back to “Accessibility” and turn AfreeBot on.\n"
+                    + "(If ⋮ is missing: try step 1 once, close Settings, then reopen “App info”.)";
+        }
         new AlertDialog.Builder(this)
                 .setTitle(t("Activer l'accessibilité", "Enable accessibility"))
-                .setMessage(t("1. Ouvrez les réglages d'accessibilité.\n"
-                        + "2. Choisissez « AfreeBot » dans les applications installées.\n"
-                        + "3. Activez-le et acceptez.\n\n"
-                        + "Android 13 et plus : si l'option est grisée, ouvrez « Infos de l'app », "
-                        + "puis ⋮ en haut à droite → « Autoriser les paramètres restreints », "
-                        + "et recommencez.",
-                        "1. Open the accessibility settings.\n"
-                        + "2. Choose “AfreeBot” among the installed apps.\n"
-                        + "3. Turn it on and accept.\n\n"
-                        + "Android 13 and later: if the option is greyed out, open “App info”, "
-                        + "then ⋮ at the top right → “Allow restricted settings”, "
-                        + "and try again."))
-                .setPositiveButton(t("Réglages d'accessibilité", "Accessibility settings"), (d, w) -> {
-                    try {
-                        startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-                    } catch (Throwable t) {
-                        toast(t("Ouvrez Réglages → Accessibilité", "Open Settings → Accessibility"));
-                    }
-                })
-                .setNeutralButton(t("Infos de l'app", "App info"), (d, w) -> openAppInfo())
+                .setMessage(t(fr, en))
+                .setPositiveButton(t("1 · Accessibilité", "1 · Accessibility"), (d, w) -> openAccessibilitySettings())
+                .setNeutralButton(t("2 · Infos de l'app", "2 · App info"), (d, w) -> openAppInfo())
+                .setNegativeButton(t("Fermer", "Close"), null)
+                .show();
+    }
+
+    private void openAccessibilitySettings() {
+        accessOpened = true;
+        try {
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        } catch (Throwable t) {
+            toast(t("Ouvrez Réglages → Accessibilité", "Open Settings → Accessibility"));
+        }
+    }
+
+    /**
+     * Android 13+ : si l'utilisateur revient des reglages d'accessibilite et que le service n'est toujours pas actif,
+     * c'est presque toujours le blocage « Paramètre restreint » : on lui montre directement la solution.
+     */
+    private void maybeShowRestrictedHelp() {
+        if (!accessOpened) return;
+        accessOpened = false;
+        if (Build.VERSION.SDK_INT < 33 || isServiceEnabled() || isFinishing()) return;
+        if (restrictedDialog != null && restrictedDialog.isShowing()) return;
+        restrictedDialog = new AlertDialog.Builder(this)
+                .setTitle(t("L'accessibilité n'est pas activée", "Accessibility is not enabled"))
+                .setMessage(t("Android a peut-être affiché « Paramètre restreint ». C'est une protection normale pour les "
+                                + "applications installées hors Play Store.\n\n"
+                                + "1. Touchez « Autoriser » ci-dessous (Infos de l'app).\n"
+                                + "2. Touchez ⋮ en haut à droite → « Autoriser les paramètres restreints », confirmez.\n"
+                                + "3. Revenez ici et touchez « Réessayer ».",
+                        "Android may have shown “Restricted setting”. This is a normal protection for apps installed "
+                                + "outside the Play Store.\n\n"
+                                + "1. Tap “Allow” below (App info).\n"
+                                + "2. Tap ⋮ at the top right → “Allow restricted settings”, confirm.\n"
+                                + "3. Come back here and tap “Try again”."))
+                .setPositiveButton(t("Autoriser (Infos de l'app)", "Allow (App info)"), (d, w) -> openAppInfo())
+                .setNeutralButton(t("Réessayer", "Try again"), (d, w) -> openAccessibilitySettings())
                 .setNegativeButton(t("Fermer", "Close"), null)
                 .show();
     }
