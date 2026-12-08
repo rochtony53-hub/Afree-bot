@@ -59,6 +59,24 @@ compteur lu, bouton actualiser…). Collez-le pour comprendre pourquoi un télé
 
 Positions par défaut : ❤ X 91,4 % · Y 46,9 % ; ↻ X 90,7 % · Y 8,0 % (mesurées sur un écran 1080×2400).
 
+## Nouveautés 1.9.20 : date vérifiée EN LIGNE (horloge reculée + réinstallation sans effet)
+
+- **L'activation d'un jeton lit l'heure en ligne** (en-tête HTTP « Date » de google.com, cloudflare.com ou github.com, en HTTPS) et compare la date limite à CETTE heure, pas à celle du téléphone. Reculer l'horloge puis réinstaller ne permet donc plus de réactiver un jeton expiré.
+- **Internet est nécessaire pour activer** (message clair sinon). L'activation est faite en arrière-plan : une fenêtre « Activation… » s'affiche.
+- **Relevé périodique** (au plus toutes les 30 min, en arrière-plan, tant que l'application ou le service tourne) : si l'heure en ligne dépasse la fin de la licence, elle expire même si l'horloge du téléphone a été reculée ; si l'horloge est en retard sur l'heure en ligne, « Heure du téléphone incorrecte ».
+- Les licences déjà activées (avant 1.9.20) continuent normalement.
+- Nouvelle permission : **INTERNET**, utilisée uniquement pour lire l'heure (requête HEAD HTTPS ; aucune donnée personnelle ni jeton n'est envoyé).
+- Limite restante : si le téléphone n'a jamais d'Internet et que l'horloge est reculée sans réinstallation, seule la détection de recul locale s'applique.
+
+## Nouveautés 1.9.19 : jeton unique, lié à l'appareil, à date limite (plus de réutilisation)
+
+- **Plus de « durée après activation »** : ce type se recomptait à chaque réinstallation (les données de l'application sont effacées à la désinstallation) et redonnait des jours. Un jeton est maintenant **toujours une date limite absolue** : réinstaller, effacer les données ou activer plus tard ne change pas la date de fin ; après la date, le jeton est refusé même sur un téléphone neuf.
+- **Plus de jeton « public »** : le jeton doit porter le **code appareil** du client (« Code appareil » dans Licence). Il ne s'active que sur ce téléphone ; ailleurs : « Ce jeton est réservé à un autre appareil ».
+- Anciens formats (durée, génération 1) et jetons sans appareil : refusés à l'activation avec un message clair. Une licence **déjà activée** continue jusqu'à sa fin.
+- Renouvellement : un nouveau jeton (même appareil, date plus lointaine) prolonge la licence ; un jeton plus court ne la raccourcit pas ; ressaisir le même jeton ne rallonge rien.
+- Date plancher (7/12/2026) : une horloge réglée avant cette date est considérée fausse (état « horloge »).
+- Limite connue : sans serveur, un client qui recule l'horloge du téléphone juste après une réinstallation peut encore profiter de la période restante de SON jeton (jamais plus que la date du jeton, jamais sur un autre téléphone). Une vérification de l'heure en ligne pourrait la fermer.
+
 ## Nouveautés 1.9.18 : licence de génération 2 (anciens jetons refusés)
 
 - AfreeBot n'accepte plus à l'activation les jetons distribués avant (génération 1) : message « Ce jeton est d'une ancienne génération… Demandez un nouveau jeton ». Seuls les jetons créés par **AfreeBot Admin 2.0 ou plus** (génération 2) s'activent.

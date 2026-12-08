@@ -20,10 +20,10 @@ import java.util.UUID;
  * Etat local de la licence.
  *
  * - Un jeton signe par l'application Admin est verifie avec la cle publique (assets/license_pubkey.txt).
- * - La duree COMMENCE a l'activation : un jeton jamais utilise n'expire jamais.
- * - Un jeton active est memorise : il ne peut plus etre reutilise sur cet appareil.
- * - Un jeton lie a un appareil (code appareil) est refuse sur un autre appareil.
+ * - Un jeton = une date limite absolue + un appareil ; l'activation compare la date a l'heure EN LIGNE.
+ * - Reinstaller l'application ou reculer l'horloge ne redonne aucun jour.
  * - Si l'horloge du telephone est reculee, la licence est suspendue jusqu'au retour a l'heure.
+ * - L'heure en ligne est relevee de temps en temps : si elle depasse la fin, la licence expire.
  * - Les donnees sont scellees (empreinte) pour detecter une modification directe du fichier.
  */
 final class LicenseManager {
@@ -46,6 +46,8 @@ final class LicenseManager {
     static final int A_DATE_PASSED = LicenseLogic.A_DATE_PASSED;
     static final int A_NO_KEY = 6;
     static final int A_OLD_TOKEN = LicenseLogic.A_OLD_TOKEN;
+    static final int A_NOT_BOUND = LicenseLogic.A_NOT_BOUND;
+    static final int A_NO_NET = LicenseLogic.A_NO_NET;
 
     static final long DAY_MS = LicenseLogic.DAY_MS;
     private static final String FILE = "afreebot_license";
@@ -124,7 +126,9 @@ final class LicenseManager {
     private String seal(State s) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
-            String data = s.v.exp + "|" + s.v.act + "|" + s.v.last + "|" + s.v.used + "|" + deviceCode() + "|" + SALT;
+            // « net » n'entre dans l'empreinte que s'il est renseigne : les licences enregistrees avant 1.9.20 restent valides
+            String data = s.v.exp + "|" + s.v.act + "|" + s.v.last + "|" + s.v.used + "|" + deviceCode()
+                    + (s.v.net != 0L ? "|net" + s.v.net : "") + "|" + SALT;
             byte[] h = md.digest(data.getBytes(StandardCharsets.UTF_8));
             return LicenseCodec.hex(Arrays.copyOf(h, 16));
         } catch (Throwable t) {
@@ -140,6 +144,7 @@ final class LicenseManager {
         s.v.act = sp.getLong("act", 0L);
         s.v.last = sp.getLong("last", 0L);
         s.v.used = sp.getString("used", "");
+        s.v.net = sp.getLong("net", 0L);
         String mac = sp.getString("mac", "");
         s.tampered = !mac.equals(seal(s));
         return s;
@@ -151,6 +156,7 @@ final class LicenseManager {
                 .putLong("act", s.v.act)
                 .putLong("last", s.v.last)
                 .putString("used", s.v.used)
+                .putLong("net", s.v.net)
                 .putString("mac", seal(s))
                 .apply();
     }
@@ -168,6 +174,7 @@ final class LicenseManager {
             long before = s.v.last;
             int st = LicenseLogic.status(s.v, System.currentTimeMillis());
             if (s.v.last > before + 60000L) save(s);     // on retient le dernier instant vu
+            syncAsync();
             return st;
         }
     }
@@ -192,21 +199,70 @@ final class LicenseManager {
     //  Activation d'un jeton
     // =====================================================================
 
+    /**
+     * Active un jeton. DOIT etre appele hors du thread principal (lit l'heure en ligne).
+     * La date limite est comparee a l'heure EN LIGNE, pas a celle du telephone : reculer l'horloge
+     * ou reinstaller l'application ne permet donc jamais de reutiliser un jeton expire.
+     */
     int activate(String tokenText) {
+        PublicKey pk;
+        LicenseCodec.Result r;
         synchronized (LOCK) {
-            PublicKey pk = publicKey();
+            pk = publicKey();
             if (pk == null) return A_NO_KEY;
-            LicenseCodec.Result r = LicenseCodec.verify(pk, tokenText);
+            r = LicenseCodec.verify(pk, tokenText);
             if (r.code == LicenseCodec.BAD_FORMAT) return A_BAD_FORMAT;
             if (r.code != LicenseCodec.OK) return A_BAD_SIGNATURE;
+            int pre = LicenseLogic.precheck(r.token, deviceTag());
+            if (pre != LicenseLogic.A_OK) return pre;
+        }
+        long netNow = NetTime.fetch();                 // reseau : hors verrou
+        synchronized (LOCK) {
+            if (netNow <= 0L) return A_NO_NET;
             State s = load();
             if (s == null || s.tampered) s = new State();
-            long nowMs = System.currentTimeMillis();
-            long tz = java.util.TimeZone.getDefault().getOffset(nowMs);
-            int res = LicenseLogic.activate(s.v, r.token, deviceTag(), nowMs, tz);
+            long tz = java.util.TimeZone.getDefault().getOffset(netNow);
+            int res = LicenseLogic.activate(s.v, r.token, deviceTag(), netNow, tz);
             if (res == LicenseLogic.A_OK) save(s);
             return res;
         }
+    }
+
+    // =====================================================================
+    //  Heure en ligne (releve periodique, en arriere-plan)
+    // =====================================================================
+
+    private static long nextSyncAt;        // SystemClock.elapsedRealtime()
+    private static boolean syncing;
+
+    /** Lit l'heure en ligne de temps en temps (max 1 fois / 30 min ; reessai apres 10 min si hors ligne). */
+    private void syncAsync() {
+        synchronized (LOCK) {
+            long t = android.os.SystemClock.elapsedRealtime();
+            if (syncing || t < nextSyncAt) return;
+            State s = load();
+            if (s == null || s.tampered || s.v.exp == 0L) return;
+            syncing = true;
+            nextSyncAt = t + 10 * 60000L;
+        }
+        Thread th = new Thread(new Runnable() {
+            @Override public void run() {
+                long net = -1L;
+                try { net = NetTime.fetch(); } catch (Throwable ignored) { }
+                synchronized (LOCK) {
+                    syncing = false;
+                    if (net > 0L) {
+                        nextSyncAt = android.os.SystemClock.elapsedRealtime() + 30 * 60000L;
+                        try {
+                            State s = load();
+                            if (s != null && !s.tampered && LicenseLogic.sync(s.v, net)) save(s);
+                        } catch (Throwable ignored) { }
+                    }
+                }
+            }
+        }, "afreebot-nettime");
+        th.setDaemon(true);
+        th.start();
     }
 
     // =====================================================================
@@ -224,8 +280,12 @@ final class LicenseManager {
                     "This token is reserved for another device.");
             case A_ALREADY_USED: return Lang.t("Ce jeton a déjà été utilisé. Demandez-en un nouveau.",
                     "This token has already been used. Ask for a new one.");
-            case A_OLD_TOKEN: return Lang.t("Ce jeton est d'une ancienne génération : cette version d'AfreeBot ne l'accepte plus. Demandez un nouveau jeton à l'administrateur.",
-                    "This token is from an older generation: this version of AfreeBot no longer accepts it. Ask the administrator for a new token.");
+            case A_OLD_TOKEN: return Lang.t("Ce jeton est d'un ancien format : cette version d'AfreeBot ne l'accepte plus. Demandez un nouveau jeton à l'administrateur (avec votre code appareil).",
+                    "This token uses an old format: this version of AfreeBot no longer accepts it. Ask the administrator for a new token (with your device code).");
+            case A_NOT_BOUND: return Lang.t("Ce jeton n'est lié à aucun appareil : il n'est plus accepté. Envoyez votre code appareil (affiché dans « Licence ») à l'administrateur pour recevoir un jeton personnel.",
+                    "This token is not tied to a device: it is no longer accepted. Send your device code (shown in \"License\") to the administrator to get a personal token.");
+            case A_NO_NET: return Lang.t("Connexion Internet nécessaire pour activer le jeton (vérification de la date). Connectez-vous puis réessayez.",
+                    "An Internet connection is required to activate the token (date check). Connect and try again.");
             case A_DATE_PASSED: return Lang.t("Ce jeton n'est plus valable : sa date limite est dépassée. Demandez-en un nouveau.",
                     "This token is no longer valid: its deadline has passed. Ask for a new one.");
             case A_CLOCK: return Lang.t("L'heure du téléphone a été reculée. Remettez l'heure exacte puis réessayez.",

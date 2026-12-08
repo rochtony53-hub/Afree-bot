@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Lecture de l'heure en ligne (en-tete HTTP Date) pour la date de licence ; aucune donnee n'est envoyee -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- Android 11+ : permet de lister les applications lancables (choix d AFree) -->
     <queries>
         <intent>

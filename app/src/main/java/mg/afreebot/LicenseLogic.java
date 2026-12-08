@@ -3,8 +3,9 @@ package mg.afreebot;
 import java.util.Arrays;
 
 /**
- * Regles de la licence (Java pur, testable) : duree a partir de l'activation, jeton a usage
- * unique, cumul des jours, detection d'une horloge reculee, jeton lie a un appareil.
+ * Regles de la licence (Java pur, testable) : jeton = date limite absolue + appareil, detection d'une
+ * horloge reculee, heure en ligne (depuis 1.9.20) pour qu'aucune manipulation de l'horloge ni reinstallation
+ * ne redonne de jours.
  */
 final class LicenseLogic {
 
@@ -20,9 +21,14 @@ final class LicenseLogic {
     static final int A_ALREADY_USED = 4;
     static final int A_CLOCK = 5;
     static final int A_DATE_PASSED = 7;
-    static final int A_OLD_TOKEN = 8;       // jeton de generation 1 : plus accepte (AfreeBot >= 1.9.18)
+    static final int A_OLD_TOKEN = 8;       // ancien format (generation 1, ou duree apres activation) : plus accepte
+    static final int A_NOT_BOUND = 9;       // jeton « public » (sans code appareil) : plus accepte
+    static final int A_NO_NET = 10;         // impossible de lire l'heure en ligne (activation impossible sans Internet)
 
     static final long DAY_MS = 86400000L;
+    /** Date plancher (7/12/2026 UTC = date de cette version) : une horloge plus ancienne est forcement fausse. */
+    static final long CLOCK_FLOOR_MS = 1796601600000L;
+    static long clockFloorMs = CLOCK_FLOOR_MS;       // modifiable par les tests uniquement
     static final long CLOCK_TOLERANCE_MS = 5 * 60 * 1000L;
 
     private LicenseLogic() {}
@@ -31,6 +37,7 @@ final class LicenseLogic {
         long exp;                 // fin de la licence (ms), 0 = jamais activee
         long act;                 // derniere activation
         long last;                // dernier instant vu (anti-recul d'horloge)
+        long net;                 // dernier instant confirme EN LIGNE (0 = jamais) : une horloge reculee ne l'efface pas
         String used = "";         // identifiants de jetons deja utilises (separes par des virgules)
 
         boolean hasUsed(String id) {
@@ -43,6 +50,8 @@ final class LicenseLogic {
     /** Etat a l'instant now. Fait avancer state.last (jamais reculer). */
     static int status(State s, long now) {
         if (s.exp == 0L) return NONE;
+        if (s.net >= s.exp) return EXPIRED;          // l'heure en ligne a depasse la fin : expire, meme si l'horloge du telephone est reculee
+        if (now < clockFloorMs) return CLOCK;
         if (now + CLOCK_TOLERANCE_MS < s.last) return CLOCK;
         if (now > s.last) s.last = now;
         return now < s.exp ? ACTIVE : EXPIRED;
@@ -55,29 +64,47 @@ final class LicenseLogic {
 
     /**
      * Applique un jeton deja verifie (signature OK). Modifie state seulement si A_OK.
-     * Jeton a duree : les jours comptent depuis l'activation, usage unique, cumul.
-     * Jeton a date limite : valable jusqu'a cette date quelle que soit l'activation ; reutilisable
-     * sans effet (on ne peut pas gagner de temps en le ressaisissant), refuse apres la date.
+     *
+     * Regles (depuis 1.9.19) : un jeton est TOUJOURS une date limite absolue ET lie a un appareil.
+     *  - il n'y a plus de « duree apres activation » (reinstaller l'application effacerait le compteur et
+     *    redonnerait des jours) : la date de fin est dans le jeton, reinstaller ne change rien ;
+     *  - il n'y a plus de jeton « public » : le jeton ne marche que sur le telephone dont il porte le code ;
+     *  - apres la date, le jeton est refuse, que le telephone soit neuf, reinstalle ou deja actif.
+     * Ressaisir le meme jeton ne rallonge rien ; un nouveau jeton (date plus lointaine) prolonge la licence.
      */
     static int activate(State s, LicenseCodec.Token t, byte[] myDeviceTag, long now, long tzOffsetMs) {
-        if (t.legacy) return A_OLD_TOKEN;     // anciens jetons : plus d'activation (une licence deja active reste valable)
-        if (t.isDeviceBound() && !Arrays.equals(t.device, myDeviceTag)) return A_WRONG_DEVICE;
+        if (t.legacy || !t.absolute) return A_OLD_TOKEN;   // anciens formats : plus d'activation (une licence deja active reste valable)
+        if (!t.isDeviceBound()) return A_NOT_BOUND;        // jeton public : refuse
+        if (!Arrays.equals(t.device, myDeviceTag)) return A_WRONG_DEVICE;
+        if (now < clockFloorMs) return A_CLOCK;
         if (s.exp != 0L && now + CLOCK_TOLERANCE_MS < s.last) return A_CLOCK;
-        if (t.absolute) {
-            long end = endOfDayMs(t.untilEpochDay, tzOffsetMs);
-            if (now >= end) return A_DATE_PASSED;
-            s.exp = Math.max(s.exp, end);
-            s.act = now;
-            s.last = Math.max(s.last, now);
-            return A_OK;
-        }
-        if (s.hasUsed(t.idHex())) return A_ALREADY_USED;
-        long base = s.exp > now ? s.exp : now;      // licence en cours : les jours s'ajoutent
-        s.exp = base + t.days * DAY_MS;
+        long end = endOfDayMs(t.untilEpochDay, tzOffsetMs);
+        if (now >= end) return A_DATE_PASSED;
+        s.exp = Math.max(s.exp, end);
         s.act = now;
         s.last = Math.max(s.last, now);
-        s.used = s.used.isEmpty() ? t.idHex() : s.used + "," + t.idHex();
+        s.net = Math.max(s.net, now);                 // « now » est l'heure EN LIGNE (voir LicenseManager.activate)
         return A_OK;
+    }
+
+    /**
+     * Controle sans horloge ni Internet : refuse tout de suite un jeton d'ancien format, public ou d'un autre
+     * appareil (message exact meme hors ligne). A_OK = il reste a verifier la date avec l'heure en ligne.
+     */
+    static int precheck(LicenseCodec.Token t, byte[] myDeviceTag) {
+        if (t.legacy || !t.absolute) return A_OLD_TOKEN;
+        if (!t.isDeviceBound()) return A_NOT_BOUND;
+        if (!Arrays.equals(t.device, myDeviceTag)) return A_WRONG_DEVICE;
+        return A_OK;
+    }
+
+    /** Releve d'heure en ligne : memorise le plus grand instant confirme (jamais de recul). */
+    static boolean sync(State s, long netNow) {
+        if (netNow < clockFloorMs) return false;      // heure en ligne absurde : ignoree
+        boolean changed = netNow > s.net;
+        if (changed) s.net = netNow;
+        if (netNow > s.last) { s.last = netNow; changed = true; }
+        return changed;
     }
 
     /** Compatibilite : fuseau UTC. */

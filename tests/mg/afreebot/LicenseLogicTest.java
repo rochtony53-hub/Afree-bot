@@ -2,171 +2,159 @@ package mg.afreebot;
 
 import java.util.Arrays;
 
-/** Regles de licence : duree depuis l'activation, usage unique, cumul, horloge, appareil. */
+/** Regles de licence (depuis 1.9.19) : jeton = date limite absolue + appareil obligatoire ; anciens formats refuses. */
 public class LicenseLogicTest {
     static int total = 0, fails = 0;
     static void check(String name, boolean ok) { total++; if (!ok) { fails++; System.out.println("ECHEC: " + name); } }
     static final long D = LicenseLogic.DAY_MS;
 
-    static LicenseCodec.Token tok(int idByte, int days, byte[] dev) {
-        byte[] id = new byte[8]; Arrays.fill(id, (byte) idByte);
-        return new LicenseCodec.Token(id, days, dev);
-    }
+    static byte[] id(int b) { byte[] id = new byte[8]; Arrays.fill(id, (byte) b); return id; }
+    static LicenseCodec.Token until(int idByte, long day, byte[] dev) { return LicenseCodec.Token.until(id(idByte), day, dev); }
+    static LicenseCodec.Token duration(int idByte, int days, byte[] dev) { return new LicenseCodec.Token(id(idByte), days, dev, true); }
+    static long ms(java.time.LocalDate d) { return d.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli(); }
 
     public static void main(String[] a) {
-        // --- anciens jetons (generation 1) : plus d'activation ; une licence deja active reste valable ---
-        {
-            byte[] anyDev = new byte[4];
-            byte[] idO = new byte[8]; Arrays.fill(idO, (byte) 5);
-            long now0 = 1_800_000_000_000L;
-            LicenseLogic.State so = new LicenseLogic.State();
-            LicenseCodec.Token oldDur = new LicenseCodec.Token(idO, 30, anyDev, true);
-            check("ancien jeton duree : refuse", LicenseLogic.activate(so, oldDur, anyDev, now0, 0L) == LicenseLogic.A_OLD_TOKEN);
-            check("ancien jeton : etat inchange", so.exp == 0L && so.used.isEmpty());
-            long dayO = (now0 / LicenseLogic.DAY_MS) + 20;
-            LicenseCodec.Token oldUntil = LicenseCodec.Token.until(idO, dayO, anyDev, true);
-            check("ancien jeton date : refuse", LicenseLogic.activate(so, oldUntil, anyDev, now0, 0L) == LicenseLogic.A_OLD_TOKEN);
-            check("ancien jeton date : etat inchange", so.exp == 0L);
-            check("ancien jeton lie a un autre appareil : refuse comme ancien",
-                    LicenseLogic.activate(so, new LicenseCodec.Token(idO, 7, new byte[]{9, 9, 9, 9}, true), anyDev, now0, 0L) == LicenseLogic.A_OLD_TOKEN);
-            // licence deja active (activee avec un jeton actuel) : un ancien jeton ne la modifie pas, elle continue
-            LicenseCodec.Token fresh = new LicenseCodec.Token(new byte[]{1, 1, 1, 1, 1, 1, 1, 1}, 10, anyDev, false);
-            check("jeton actuel : accepte", LicenseLogic.activate(so, fresh, anyDev, now0, 0L) == LicenseLogic.A_OK);
-            long expBefore = so.exp;
-            check("ancien jeton sur licence active : refuse", LicenseLogic.activate(so, oldDur, anyDev, now0 + 1000L, 0L) == LicenseLogic.A_OLD_TOKEN);
-            check("licence active inchangee par un ancien jeton", so.exp == expBefore
-                    && LicenseLogic.status(so, now0 + 2000L) == LicenseLogic.ACTIVE);
-        }
-
+        LicenseLogic.clockFloorMs = 0L;                    // les tests choisissent leurs dates
         byte[] any = new byte[4];
         byte[] me = {1, 2, 3, 4};
         byte[] other = {9, 9, 9, 9};
-        long t0 = 1_800_000_000_000L;
+        long tz = 3 * 3600_000L;                            // Madagascar : UTC+3
+        long day = java.time.LocalDate.of(2026, 12, 30).toEpochDay();
+        long endLocal = LicenseLogic.endOfDayMs(day, tz);
+        long dec1 = ms(java.time.LocalDate.of(2026, 12, 1));
+        long dec28 = dec1 + 27 * D;
 
         // --- jamais active ---
         LicenseLogic.State s = new LicenseLogic.State();
-        check("neuf : aucune licence", LicenseLogic.status(s, t0) == LicenseLogic.NONE);
+        check("neuf : aucune licence", LicenseLogic.status(s, dec1) == LicenseLogic.NONE);
 
-        // --- un jeton jamais utilise n'expire pas : peu importe quand il a ete cree ---
-        LicenseCodec.Token t30 = tok(1, 30, any);
-        long muchLater = t0 + 400 * D;               // active plus d'un an apres sa creation
-        check("jeton ancien mais neuf : active", LicenseLogic.activate(s, t30, me, muchLater) == LicenseLogic.A_OK);
-        check("duree comptee depuis l'activation", s.exp == muchLater + 30 * D);
-        check("actif juste apres", LicenseLogic.status(s, muchLater + 1) == LicenseLogic.ACTIVE);
-        check("actif le dernier jour", LicenseLogic.status(s, muchLater + 30 * D - 1000) == LicenseLogic.ACTIVE);
-        check("expire a l'echeance exacte", LicenseLogic.status(s, muchLater + 30 * D) == LicenseLogic.EXPIRED);
-        check("expire apres", LicenseLogic.status(s, muchLater + 31 * D) == LicenseLogic.EXPIRED);
+        // --- jeton nominal : date limite + appareil ---
+        LicenseCodec.Token tk = until(1, day, me);
+        check("fin du 30/12 a minuit local (21h00 UTC)", endLocal == ms(java.time.LocalDate.of(2026, 12, 31)) - tz);
+        check("bon appareil : active", LicenseLogic.activate(s, tk, me, dec1, tz) == LicenseLogic.A_OK);
+        check("valable jusqu'a la date", s.exp == endLocal);
+        check("actif le 29/12", LicenseLogic.status(s, endLocal - 2 * D) == LicenseLogic.ACTIVE);
+        check("actif le 30/12 a 23h59", LicenseLogic.status(s, endLocal - 60000L) == LicenseLogic.ACTIVE);
+        check("expire a minuit", LicenseLogic.status(s, endLocal) == LicenseLogic.EXPIRED);
+        check("expire le 31/12", LicenseLogic.status(s, endLocal + 1000L) == LicenseLogic.EXPIRED);
 
-        // --- usage unique : meme apres expiration ---
-        check("meme jeton refuse (expire)", LicenseLogic.activate(s, t30, me, muchLater + 40 * D) == LicenseLogic.A_ALREADY_USED);
-        check("rien n'a change apres le refus", s.exp == muchLater + 30 * D);
-        LicenseLogic.State s2 = new LicenseLogic.State();
-        check("1re fois OK", LicenseLogic.activate(s2, t30, me, t0) == LicenseLogic.A_OK);
-        check("meme jeton refuse (encore actif)", LicenseLogic.activate(s2, tok(1, 30, any), me, t0 + D) == LicenseLogic.A_ALREADY_USED);
-        check("autre jeton accepte", LicenseLogic.activate(s2, tok(2, 4, any), me, t0 + D) == LicenseLogic.A_OK);
+        // --- UNIQUE : un autre telephone ne peut pas activer ce jeton ---
+        check("autre appareil : refuse", LicenseLogic.activate(new LicenseLogic.State(), tk, other, dec1, tz) == LicenseLogic.A_WRONG_DEVICE);
+        LicenseLogic.State so = new LicenseLogic.State();
+        LicenseLogic.activate(so, tk, other, dec1, tz);
+        check("autre appareil : rien d'enregistre", so.exp == 0L);
 
-        // --- cumul : un jeton active pendant une licence en cours ajoute ses jours ---
-        LicenseLogic.State s3 = new LicenseLogic.State();
-        LicenseLogic.activate(s3, tok(1, 30, any), me, t0);
-        LicenseLogic.activate(s3, tok(2, 4, any), me, t0 + 10 * D);
-        check("cumul : 30 j + 4 j", s3.exp == t0 + 34 * D);
-        // jeton active apres expiration : repart de maintenant (pas de jours perdus ni gagnes)
-        LicenseLogic.State s4 = new LicenseLogic.State();
-        LicenseLogic.activate(s4, tok(1, 4, any), me, t0);
-        LicenseLogic.status(s4, t0 + 20 * D);
-        LicenseLogic.activate(s4, tok(2, 7, any), me, t0 + 20 * D);
-        check("apres expiration : repart de maintenant", s4.exp == t0 + 27 * D);
-        check("puis actif", LicenseLogic.status(s4, t0 + 21 * D) == LicenseLogic.ACTIVE);
+        // --- PLUS DE JETON PUBLIC (sans appareil) ---
+        check("jeton sans appareil : refuse", LicenseLogic.activate(new LicenseLogic.State(), until(2, day, any), me, dec1, tz) == LicenseLogic.A_NOT_BOUND);
+        check("jeton sans appareil : rien d'enregistre", new LicenseLogic.State().exp == 0L);
 
-        // --- appareil ---
-        LicenseLogic.State s5 = new LicenseLogic.State();
-        check("jeton lie, mauvais appareil", LicenseLogic.activate(s5, tok(5, 30, other), me, t0) == LicenseLogic.A_WRONG_DEVICE);
-        check("rien d'enregistre apres refus", s5.exp == 0L && s5.used.isEmpty());
-        check("jeton lie, bon appareil", LicenseLogic.activate(s5, tok(5, 30, me), me, t0) == LicenseLogic.A_OK);
-        check("jeton libre, n'importe quel appareil", LicenseLogic.activate(new LicenseLogic.State(), tok(6, 30, any), other, t0) == LicenseLogic.A_OK);
-        // un jeton refuse a cause de l'appareil n'est PAS brule : il reste utilisable ailleurs
-        LicenseLogic.State s6 = new LicenseLogic.State();
-        LicenseLogic.activate(s6, tok(7, 30, other), me, t0);
-        check("jeton non brule apres refus d'appareil", !s6.hasUsed(tok(7, 30, other).idHex()));
+        // --- ANCIENS FORMATS refuses (duree apres activation, generation 1) ---
+        check("duree apres activation (lie a l'appareil) : refuse", LicenseLogic.activate(new LicenseLogic.State(), duration(3, 30, me), me, dec1, tz) == LicenseLogic.A_OLD_TOKEN);
+        check("duree apres activation (public) : refuse", LicenseLogic.activate(new LicenseLogic.State(), duration(4, 30, any), me, dec1, tz) == LicenseLogic.A_OLD_TOKEN);
+        check("date de generation 1 : refusee", LicenseLogic.activate(new LicenseLogic.State(), LicenseCodec.Token.until(id(5), day, me, true), me, dec1, tz) == LicenseLogic.A_OLD_TOKEN);
+
+        // --- REINSTALLATION : donnees effacees, meme date de fin (aucun jour regagne) ---
+        LicenseLogic.State fresh = new LicenseLogic.State();    // application reinstallee
+        check("reinstallation avant la date : active", LicenseLogic.activate(fresh, tk, me, dec28, tz) == LicenseLogic.A_OK);
+        check("reinstallation : meme fin, pas plus", fresh.exp == endLocal);
+        long jan2 = endLocal + 2 * D;
+        check("reinstallation APRES la date : refuse", LicenseLogic.activate(new LicenseLogic.State(), tk, me, jan2, tz) == LicenseLogic.A_DATE_PASSED);
+        check("ancien client apres la date : refuse", LicenseLogic.activate(s, tk, me, jan2, tz) == LicenseLogic.A_DATE_PASSED);
+        check("rien n'est enregistre apres refus", new LicenseLogic.State().exp == 0L);
+
+        // --- re-saisie du meme jeton : sans effet ---
+        LicenseLogic.State again = new LicenseLogic.State();
+        LicenseLogic.activate(again, tk, me, dec1, tz);
+        long before = again.exp;
+        check("re-saisie : acceptee sans effet", LicenseLogic.activate(again, tk, me, dec1 + D, tz) == LicenseLogic.A_OK && again.exp == before);
+
+        // --- renouvellement : un nouveau jeton (date plus lointaine, meme appareil) prolonge ---
+        long day2 = java.time.LocalDate.of(2027, 1, 30).toEpochDay();
+        check("nouveau jeton plus lointain : accepte", LicenseLogic.activate(again, until(6, day2, me), me, dec1 + 10 * D, tz) == LicenseLogic.A_OK);
+        check("licence prolongee jusqu'au 30/01", again.exp == LicenseLogic.endOfDayMs(day2, tz));
+        check("jeton plus court : ne raccourcit pas", LicenseLogic.activate(again, until(7, day, me), me, dec1 + 11 * D, tz) == LicenseLogic.A_OK
+                && again.exp == LicenseLogic.endOfDayMs(day2, tz));
+        check("renouvellement pour un autre appareil : refuse", LicenseLogic.activate(again, until(8, day2 + 30, other), me, dec1 + 12 * D, tz) == LicenseLogic.A_WRONG_DEVICE);
+
+        // --- licence deja active (ancien jeton a duree) : reste valable, rien ne la casse ---
+        LicenseLogic.State legacyActive = new LicenseLogic.State();
+        legacyActive.exp = dec1 + 20 * D;
+        legacyActive.act = dec1;
+        legacyActive.last = dec1;
+        check("licence existante : active", LicenseLogic.status(legacyActive, dec1 + D) == LicenseLogic.ACTIVE);
+        check("ancien jeton sur licence active : refuse", LicenseLogic.activate(legacyActive, duration(9, 30, me), me, dec1 + D, tz) == LicenseLogic.A_OLD_TOKEN);
+        check("licence existante inchangee", legacyActive.exp == dec1 + 20 * D);
 
         // --- horloge reculee ---
-        LicenseLogic.State s7 = new LicenseLogic.State();
-        LicenseLogic.activate(s7, tok(1, 30, any), me, t0);
-        LicenseLogic.status(s7, t0 + 10 * D);                       // on a vu le jour 10
-        check("retour au jour 2 : horloge reculee", LicenseLogic.status(s7, t0 + 2 * D) == LicenseLogic.CLOCK);
-        check("l'heure ne recule jamais", s7.last == t0 + 10 * D);
-        check("activation refusee pendant le recul", LicenseLogic.activate(s7, tok(2, 30, any), me, t0 + 2 * D) == LicenseLogic.A_CLOCK);
-        check("tolerance de 4 min", LicenseLogic.status(s7, t0 + 10 * D - 4 * 60000L) == LicenseLogic.ACTIVE);
-        check("hors tolerance (6 min)", LicenseLogic.status(s7, t0 + 10 * D - 6 * 60000L) == LicenseLogic.CLOCK);
-        check("retour a l'heure : de nouveau actif", LicenseLogic.status(s7, t0 + 10 * D + 1000) == LicenseLogic.ACTIVE);
-        // reculer l'horloge pour prolonger ne marche pas : on ne peut pas "regagner" des jours
-        LicenseLogic.State s8 = new LicenseLogic.State();
-        LicenseLogic.activate(s8, tok(1, 4, any), me, t0);
-        LicenseLogic.status(s8, t0 + 5 * D);                        // expire
-        check("expire", LicenseLogic.status(s8, t0 + 5 * D) == LicenseLogic.EXPIRED);
-        check("recul vers la periode valide : bloque", LicenseLogic.status(s8, t0 + 1 * D) == LicenseLogic.CLOCK);
-
-
-        // --- jetons a date limite : la date compte, pas le jour d'activation ---
-        long tz = 3 * 3600_000L;                                            // Madagascar : UTC+3
-        long day = java.time.LocalDate.of(2026, 12, 30).toEpochDay();
-        LicenseCodec.Token until = LicenseCodec.Token.until(new byte[]{7, 7, 7, 7, 7, 7, 7, 7}, day, any);
-        long endLocal = LicenseLogic.endOfDayMs(day, tz);
-        check("fin du 30/12 a minuit local (21h00 UTC)", endLocal == java.time.LocalDate.of(2026, 12, 31).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli() - tz);
-        long dec1 = java.time.LocalDate.of(2026, 12, 1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli();
-        LicenseLogic.State d1 = new LicenseLogic.State();
-        check("client neuf le 1er dec : active", LicenseLogic.activate(d1, until, me, dec1, tz) == LicenseLogic.A_OK);
-        check("valable jusqu'a la date, pas 30 jours", d1.exp == endLocal);
-        check("actif le 29/12", LicenseLogic.status(d1, endLocal - 2 * D) == LicenseLogic.ACTIVE);
-        check("actif le 30/12 a 23h59", LicenseLogic.status(d1, endLocal - 60000L) == LicenseLogic.ACTIVE);
-        check("expire a minuit", LicenseLogic.status(d1, endLocal) == LicenseLogic.EXPIRED);
-        check("expire le 31/12", LicenseLogic.status(d1, endLocal + 1000L) == LicenseLogic.EXPIRED);
-        // client qui active tard : la meme date de fin, pas plus
-        LicenseLogic.State d2 = new LicenseLogic.State();
-        long dec28 = dec1 + 27 * D;
-        check("client neuf le 28/12 : active", LicenseLogic.activate(d2, until, me, dec28, tz) == LicenseLogic.A_OK);
-        check("meme fin (2 jours seulement)", d2.exp == endLocal);
-        // reinstallation / reactivation : aucun gain
-        long before = d2.exp;
-        check("re-saisie du meme jeton : accepte sans effet", LicenseLogic.activate(d2, until, me, dec28 + D, tz) == LicenseLogic.A_OK && d2.exp == before);
-        LicenseLogic.State d3 = new LicenseLogic.State();   // donnees effacees
-        LicenseLogic.activate(d3, until, me, dec28 + 1000, tz);
-        check("apres effacement des donnees : meme fin", d3.exp == endLocal);
-        // apres la date : refuse (client neuf OU ancien)
-        long jan2 = endLocal + 2 * D;
-        check("client neuf apres la date : refuse", LicenseLogic.activate(new LicenseLogic.State(), until, me, jan2, tz) == LicenseLogic.A_DATE_PASSED);
-        check("ancien client apres la date : refuse", LicenseLogic.activate(d1, until, me, jan2, tz) == LicenseLogic.A_DATE_PASSED);
-        check("rien n'est enregistre apres refus", new LicenseLogic.State().exp == 0L);
-        // le jeton a date n'est jamais "brule"
-        check("jeton a date non memorise comme utilise", !d1.hasUsed(until.idHex()));
-        // lie a un appareil
-        LicenseCodec.Token untilBound = LicenseCodec.Token.until(new byte[]{8, 8, 8, 8, 8, 8, 8, 8}, day, other);
-        check("date limite liee : mauvais appareil", LicenseLogic.activate(new LicenseLogic.State(), untilBound, me, dec1, tz) == LicenseLogic.A_WRONG_DEVICE);
-        // cumul avec une licence a duree plus longue : on garde la plus lointaine
-        LicenseLogic.State d4 = new LicenseLogic.State();
-        LicenseLogic.activate(d4, tok(1, 90, any), me, dec1, tz);
-        long longExp = d4.exp;
-        LicenseLogic.activate(d4, until, me, dec1 + D, tz);
-        check("duree plus longue conservee", d4.exp == longExp);
-        // licence courte puis date plus lointaine : etendue
-        LicenseLogic.State d5 = new LicenseLogic.State();
-        LicenseLogic.activate(d5, tok(1, 4, any), me, dec1, tz);
-        LicenseLogic.activate(d5, until, me, dec1 + D, tz);
-        check("date plus lointaine : etendue", d5.exp == endLocal);
-        // horloge reculee : le 'recul' ne permet pas de depasser la date
+        LicenseLogic.State c = new LicenseLogic.State();
+        LicenseLogic.activate(c, tk, me, dec1, tz);
+        LicenseLogic.status(c, dec1 + 10 * D);
+        check("retour au jour 2 : horloge reculee", LicenseLogic.status(c, dec1 + 2 * D) == LicenseLogic.CLOCK);
+        check("l'heure ne recule jamais", c.last == dec1 + 10 * D);
+        check("activation refusee pendant le recul", LicenseLogic.activate(c, until(10, day2, me), me, dec1 + 2 * D, tz) == LicenseLogic.A_CLOCK);
+        check("tolerance de 4 min", LicenseLogic.status(c, dec1 + 10 * D - 4 * 60000L) == LicenseLogic.ACTIVE);
+        check("hors tolerance (6 min)", LicenseLogic.status(c, dec1 + 10 * D - 6 * 60000L) == LicenseLogic.CLOCK);
+        check("retour a l'heure : de nouveau actif", LicenseLogic.status(c, dec1 + 10 * D + 1000) == LicenseLogic.ACTIVE);
         LicenseLogic.State d6 = new LicenseLogic.State();
-        LicenseLogic.activate(d6, until, me, dec28, tz);
+        LicenseLogic.activate(d6, tk, me, dec28, tz);
         LicenseLogic.status(d6, endLocal + D);
         check("apres la date : expire", LicenseLogic.status(d6, endLocal + D) == LicenseLogic.EXPIRED);
         check("recul apres la date : bloque (horloge)", LicenseLogic.status(d6, dec28) == LicenseLogic.CLOCK);
 
-        // --- identifiants ---
-        LicenseLogic.State s9 = new LicenseLogic.State();
-        for (int i = 1; i <= 50; i++) LicenseLogic.activate(s9, tok(i, 1, any), me, t0 + i);
-        boolean all = true;
-        for (int i = 1; i <= 50; i++) all &= s9.hasUsed(tok(i, 1, any).idHex());
-        check("50 identifiants memorises", all && !s9.hasUsed(tok(99, 1, any).idHex()));
-        check("pas de confusion de prefixe", !s9.hasUsed("01"));
+        // --- date plancher : une horloge anterieure a cette version est forcement fausse ---
+        LicenseLogic.clockFloorMs = LicenseLogic.CLOCK_FLOOR_MS;
+        long beforeFloor = LicenseLogic.CLOCK_FLOOR_MS - 3 * D;
+        check("plancher : activation refusee avec une horloge trop ancienne", LicenseLogic.activate(new LicenseLogic.State(), tk, me, beforeFloor, tz) == LicenseLogic.A_CLOCK);
+        LicenseLogic.State f2 = new LicenseLogic.State();
+        long afterFloor = LicenseLogic.CLOCK_FLOOR_MS + 2 * D;
+        check("plancher : activation normale apres la date", LicenseLogic.activate(f2, tk, me, afterFloor, tz) == LicenseLogic.A_OK);
+        check("plancher : etat CLOCK si horloge reculee avant la date plancher", LicenseLogic.status(f2, beforeFloor) == LicenseLogic.CLOCK);
+        LicenseLogic.clockFloorMs = 0L;
+
+        // --- HEURE EN LIGNE (1.9.20) ---
+        // reinstallation APRES la date avec l'horloge du telephone reculee : seule l'heure en ligne compte
+        long afterEnd = endLocal + 3 * D;                  // heure reelle (en ligne)
+        check("reinstall + horloge reculee : activation avec l'heure en ligne -> date depassee",
+                LicenseLogic.activate(new LicenseLogic.State(), tk, me, afterEnd, tz) == LicenseLogic.A_DATE_PASSED);
+        LicenseLogic.State n1 = new LicenseLogic.State();
+        check("activation : l'heure en ligne est memorisee", LicenseLogic.activate(n1, tk, me, dec28, tz) == LicenseLogic.A_OK && n1.net == dec28);
+        // releve en ligne apres la fin, alors que le telephone a l'horloge reculee
+        check("releve en ligne accepte", LicenseLogic.sync(n1, afterEnd));
+        check("horloge du telephone reculee (actif ?) : expire quand meme", LicenseLogic.status(n1, dec1) == LicenseLogic.EXPIRED);
+        check("horloge normale apres la fin : expire", LicenseLogic.status(n1, afterEnd) == LicenseLogic.EXPIRED);
+        check("l'heure en ligne ne recule jamais", !LicenseLogic.sync(n1, dec1) && n1.net == afterEnd);
+        // un releve en ligne avant la fin ne change pas l'etat actif et fait avancer 'last'
+        LicenseLogic.State n2 = new LicenseLogic.State();
+        LicenseLogic.activate(n2, tk, me, dec28, tz);
+        LicenseLogic.sync(n2, dec28 + 2 * D);
+        check("releve avant la fin : encore actif", LicenseLogic.status(n2, dec28 + 2 * D) == LicenseLogic.ACTIVE);
+        check("releve avant la fin : horloge reculee detectee", LicenseLogic.status(n2, dec28) == LicenseLogic.CLOCK);
+        // renouvellement apres un releve en ligne : le nouveau jeton remet l'etat actif
+        long day3 = java.time.LocalDate.of(2027, 2, 28).toEpochDay();
+        LicenseLogic.State n3 = new LicenseLogic.State();
+        LicenseLogic.activate(n3, tk, me, dec28, tz);
+        LicenseLogic.sync(n3, endLocal + D);
+        check("expire en ligne", LicenseLogic.status(n3, endLocal + D) == LicenseLogic.EXPIRED);
+        check("renouvellement apres expiration : actif", LicenseLogic.activate(n3, until(11, day3, me), me, endLocal + D, tz) == LicenseLogic.A_OK
+                && LicenseLogic.status(n3, endLocal + D + 1000L) == LicenseLogic.ACTIVE);
+        // heure en ligne absurde (avant le plancher) ignoree
+        LicenseLogic.clockFloorMs = LicenseLogic.CLOCK_FLOOR_MS;
+        LicenseLogic.State n4 = new LicenseLogic.State();
+        LicenseLogic.activate(n4, tk, me, LicenseLogic.CLOCK_FLOOR_MS + D, tz);
+        check("heure en ligne absurde : ignoree", !LicenseLogic.sync(n4, 1000L) && n4.net == LicenseLogic.CLOCK_FLOOR_MS + D);
+        LicenseLogic.clockFloorMs = 0L;
+        // precheck (sans heure ni reseau)
+        check("precheck : bon jeton", LicenseLogic.precheck(tk, me) == LicenseLogic.A_OK);
+        check("precheck : autre appareil", LicenseLogic.precheck(tk, other) == LicenseLogic.A_WRONG_DEVICE);
+        check("precheck : public", LicenseLogic.precheck(until(2, day, any), me) == LicenseLogic.A_NOT_BOUND);
+        check("precheck : ancien format", LicenseLogic.precheck(duration(3, 30, me), me) == LicenseLogic.A_OLD_TOKEN);
+        // licence enregistree avant 1.9.20 (net = 0) : fonctionne comme avant
+        LicenseLogic.State old = new LicenseLogic.State();
+        old.exp = endLocal; old.act = dec1; old.last = dec1;
+        check("ancienne licence (net=0) : active", LicenseLogic.status(old, dec28) == LicenseLogic.ACTIVE);
+        // lecture de l'en-tete HTTP Date
+        check("NetTime : date HTTP", NetTime.parseHttpDate("Tue, 08 Dec 2026 02:39:00 GMT") == 1796697540000L);
+        check("NetTime : illisible", NetTime.parseHttpDate("n'importe quoi") == -1L && NetTime.parseHttpDate(null) == -1L);
 
         System.out.println("Licence : " + total + " verifications, " + fails + " echec(s)");
         System.exit(fails == 0 ? 0 : 1);

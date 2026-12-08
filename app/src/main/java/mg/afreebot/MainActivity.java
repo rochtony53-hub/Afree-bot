@@ -718,16 +718,38 @@ public class MainActivity extends Activity {
             toast(t("Collez d'abord le jeton", "Paste the token first"));
             return;
         }
-        int r = license.activate(token);
-        new AlertDialog.Builder(this)
-                .setTitle(r == LicenseManager.A_OK ? t("Licence activée", "License activated") : t("Jeton refusé", "Token refused"))
-                .setMessage(LicenseManager.describeActivation(r)
-                        + (r == LicenseManager.A_OK
-                        ? "\n\n" + t("Valable jusqu'au ", "Valid until ") + LicenseManager.formatDate(license.expiresAt()) + "." : ""))
-                .setPositiveButton("OK", null)
+        final AlertDialog wait = new AlertDialog.Builder(this)
+                .setTitle(t("Activation…", "Activating…"))
+                .setMessage(t("Vérification du jeton et de la date en ligne.", "Checking the token and the date online."))
+                .setCancelable(false)
                 .show();
-        if (r == LicenseManager.A_OK) etToken.setText("");
-        refresh();
+        final String tk = token;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                int res;
+                try {
+                    res = license.activate(tk);
+                } catch (Throwable e) {
+                    res = LicenseManager.A_NO_NET;
+                }
+                final int r = res;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        try { wait.dismiss(); } catch (Throwable ignored) { }
+                        if (isFinishing()) return;
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle(r == LicenseManager.A_OK ? t("Licence activée", "License activated") : t("Jeton refusé", "Token refused"))
+                                .setMessage(LicenseManager.describeActivation(r)
+                                        + (r == LicenseManager.A_OK
+                                        ? "\n\n" + t("Valable jusqu'au ", "Valid until ") + LicenseManager.formatDate(license.expiresAt()) + "." : ""))
+                                .setPositiveButton("OK", null)
+                                .show();
+                        if (r == LicenseManager.A_OK) etToken.setText("");
+                        refresh();
+                    }
+                });
+            }
+        }, "afreebot-activate").start();
     }
 
     private String tokenRequestMessage() {
