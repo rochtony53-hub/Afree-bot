@@ -59,13 +59,19 @@ compteur lu, bouton actualiser…). Collez-le pour comprendre pourquoi un télé
 
 Positions par défaut : ❤ X 91,4 % · Y 46,9 % ; ↻ X 90,7 % · Y 8,0 % (mesurées sur un écran 1080×2400).
 
-## Nouveautés 1.10.0 : mode ULTRA (Shorts), actif par défaut
-- En mode Ultra, le bot touche **toujours le ❤, UNE SEULE FOIS par vidéo**, sans lire sa couleur, sans capture, sans vérification et **sans jamais passer une vidéo**
-  (AFree compte le j'aime une fois par vidéo, même retiré ensuite, et le remettre ne rajoute rien : l'état du cœur n'a donc pas besoin d'être lu).
-- Le bouton est cherché (description, colonne de droite, calibration) ; s'il n'est pas encore affiché, relecture 3 fois, puis ses coordonnées sont utilisées : il n'est jamais ignoré.
-- **Vitesse** (Réglages) : Max (~0,5 s par vidéo), **Rapide (~0,7 s, par défaut)**, Sûr (~1 s). Ordres de grandeur : la vitesse réelle dépend du téléphone et du chargement d'AFree.
-- Ultra ignore : « % de j'aime », anti-doublons, attente min/max, mode Turbo. Les publicités / écrans sans vidéo ne sont toujours jamais touchés. Le fil qui boucle est toujours actualisé.
-- Le compteur compte les **appuis** (non vérifiés) : « [Ultra : N appuis] ». Décochez « Mode ULTRA » pour revenir au comportement vérifié.
+## Nouveautés 1.10.1 : Ultra fiabilisé + HUD (tout est décochable)
+**Cases dans Réglages (chacune enregistrée tout de suite) : décochée = l'ancien comportement (1.9.x) exactement, cochée = le nouveau.**
+- **Mode ULTRA** (Shorts, coché par défaut) : UN SEUL appui sur le ❤ par vidéo, sans lire sa couleur, sans capture, sans vérification, **sans jamais passer une vidéo**.
+  La vitesse (Max ~0,7 s / **Rapide ~0,9 s** / Sûr ~1,2 s) est grisée quand Ultra est décoché. Ordres de grandeur, selon le téléphone et AFree.
+- **Ultra : attendre que la vidéo ait changé** (coché par défaut) : avant d'appuyer, le bot vérifie que la vidéo affichée n'est plus la précédente
+  (pseudo + légende). Si le défilement est en retard, il **attend** (≈1,5 s), puis **redéfile** (2 fois au plus) : **jamais un 2e appui sur la même vidéo**.
+- Ultra utilise la **méthode d'appui apprise** sur le téléphone (clic du bouton, appui, appui long…), et touche quand l'écran ne bouge plus (un appui pendant
+  l'animation du défilement est avalé). Si la méthode n'est pas encore connue, les premières vidéos se font en mode normal (vérifié) pour l'apprendre (« apprentissage » dans le HUD).
+- Écran sans vidéo (publicité / chargement) : jamais touché ; en Ultra le bot relit jusqu'à 6 fois (chargement lent) avant de défiler. Le HUD / le compteur indiquent les écrans sans vidéo.
+- **HUD** (coché par défaut) : à gauche de l'écran, 3 petits boutons (⏸ pause/reprise, vitesse MAX / RAP / SÛR / OFF, ■ menu/arrêt) + un petit texte à 2 lignes (mode, ❤ compteur, action).
+  Le texte laisse passer toutes les touches ; les boutons sont à gauche, loin du ❤ (droite) et du défilement. ■ se déplace en le faisant glisser. Décoché : seul l'ancien bouton ■ reste.
+  **OFF** (bouton vitesse) = Ultra désactivé = ancien mode.
+- Ultra ignore : « % de j'aime », anti-doublons, attente min/max, mode Turbo. Le compteur compte les **appuis** (non vérifiés) : « [Ultra : N appuis] ».
 - Shorts uniquement : les modes Vidéo / Chaîne gardent leur logique actuelle.
 
 ## Nouveautés 1.9.22 : jeton avec HEURE limite (« jusqu'à 23h »)

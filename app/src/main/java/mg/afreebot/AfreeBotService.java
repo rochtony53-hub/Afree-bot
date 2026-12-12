@@ -156,7 +156,20 @@ public class AfreeBotService extends AccessibilityService {
     private int turboOffUntil;           // Turbo suspendu tant que sessionLikes < cette valeur (apres un j'aime sans effet)
     static volatile int sessionUltra;    // j'aime envoyes en mode Ultra (1 appui, non verifie) pendant la session
     private int ultraWait;               // Ultra : relectures avant d'utiliser les coordonnees (bouton pas encore affiche)
-    private int ultraFail;               // Ultra : gestes refuses de suite sur la video courante
+    private int ultraFail;
+    private long ultraKey;               // Ultra : lecture precedente (video + position du coeur) : on touche quand l'ecran ne bouge plus
+    private int ultraSteady;             // Ultra : relectures en attendant que l'ecran se stabilise
+    private long ultraLastSig;           // Ultra : signature de la derniere video touchee
+    private boolean ultraTapped;         // Ultra : la derniere video a ete touchee (on attend que l'ecran change)
+    private int ultraSame;               // Ultra : lectures de suite avec la meme video apres un defilement
+    private int ultraReswipes;           // Ultra : defilements refaits parce que la video n'a pas change
+    // HUD
+    private boolean paused;
+    private View hudText;
+    private WindowManager.LayoutParams hudLp;
+    private TextView hudPauseBtn, hudSpeedBtn;
+    private long hudAt;
+    static volatile int sessionUltraNoVideo;   // Ultra : ecrans sans video reconnue (non touches : publicite, chargement)               // Ultra : gestes refuses de suite sur la video courante
     static volatile int sessionTurbo;    // j'aime envoyes en Turbo (non reverifies) pendant la session
     private int probeConfirm;            // relectures de la couleur du coeur sur une video deja vue
     private int recoverCount;            // reprises automatiques dans la fenetre courante
@@ -302,6 +315,8 @@ public class AfreeBotService extends AccessibilityService {
         if (!s.equals(status)) {
             status = s;
             log(s);
+            AfreeBotService i = instance;
+            if (i != null) i.hudRefresh(false);
         }
     }
 
@@ -401,6 +416,14 @@ public class AfreeBotService extends AccessibilityService {
         sessionUltra = 0;
         ultraWait = 0;
         ultraFail = 0;
+        ultraKey = 0L;
+        ultraSteady = 0;
+        ultraLastSig = 0L;
+        ultraTapped = false;
+        ultraSame = 0;
+        ultraReswipes = 0;
+        paused = false;
+        sessionUltraNoVideo = 0;
         turboStreak = 0;
         turboOffUntil = 0;
         recoverCount = 0;
@@ -453,6 +476,15 @@ public class AfreeBotService extends AccessibilityService {
 
     private void onTick() {
         if (!running) return;
+        if (paused) {                                   // pause du HUD : on ne touche a rien, on ne declenche aucune reprise
+            long t = SystemClock.uptimeMillis();
+            lastActAt = t;
+            idleOkUntil = t + 6000L;
+            setStatus(Lang.t("En pause", "Paused"));
+            hudRefresh(false);
+            handler.postDelayed(tick, 300);
+            return;
+        }
         long next;
         try {
             next = step();
@@ -467,6 +499,7 @@ public class AfreeBotService extends AccessibilityService {
                 next = 2000;
             }
         }
+        hudRefresh(false);
         if (running) handler.postDelayed(tick, Math.max(ultraOn() ? 25L : 60L, next));
     }
 
@@ -849,6 +882,30 @@ public class AfreeBotService extends AccessibilityService {
             releaseTargets(t0);
             lastKind = classifyScreen(scr, likeNode);
             long fp = fingerprintOf(scr);
+            if (ultraOn() && prefs.ultraCheck() && ultraTapped) {
+                // La derniere video a ete touchee : on ne retouche JAMAIS la meme (defilement en retard) ; on attend la nouvelle video.
+                long sg = signatureOf(scr);
+                if (!TextRules.ultraVideoChanged(sg, ultraLastSig, fp, lastFp)) {
+                    int act = TextRules.ultraSameAction(++ultraSame, ultraReswipes);
+                    if (act == TextRules.ULTRA_WAIT) {
+                        setStatus(Lang.t("Ultra : j'attends la nouvelle vidéo…", "Ultra: waiting for the new video…"));
+                        return 90;
+                    }
+                    ultraSame = 0;
+                    if (act == TextRules.ULTRA_RESWIPE) {
+                        ultraReswipes++;
+                        log("Ultra : la vidéo n'a pas changé, nouveau défilement (" + ultraReswipes + "/" + TextRules.ULTRA_MAX_RESWIPES + ")");
+                        phase = PH_SWIPE;
+                        return 60;
+                    }
+                    ultraReswipes = 0;
+                    ultraTapped = false;                // abandon : la logique habituelle du fil (fil bloque -> actualisation) reprend
+                } else {
+                    ultraSame = 0;
+                    ultraReswipes = 0;
+                    ultraTapped = false;
+                }
+            }
             if (swipedSince && fp != 0L && fp == lastFp) sameFp++; else sameFp = 0;
             lastFp = fp;
             swipedSince = false;
@@ -934,11 +991,18 @@ public class AfreeBotService extends AccessibilityService {
     /** Aucune publication video a l'ecran (publicite, fil vide) : JAMAIS de clic, on defile. */
     private long stepNoVideo() {
         boolean ad = lastKind == TextRules.KIND_AD;
-        if (!ad && noVideoRescans < 2) {
+        if (!ad && noVideoRescans < (ultraOn() ? 6 : 2)) {
             // video en cours de chargement / retour de profil : on relit l'ecran avant de defiler
+            // (Ultra : plus de patience, une video qui charge ne doit pas etre sautee sans j'aime)
             noVideoRescans++;
             setStatus(Lang.t("Lecture de l'écran…", "Reading the screen…"));
-            return 300;
+            return ultraOn() ? 250 : 300;
+        }
+        if (ultraOn()) {
+            sessionUltraNoVideo++;
+            if (sessionUltraNoVideo <= 5 || sessionUltraNoVideo % 10 == 0) {
+                log("Ultra : écran sans vidéo reconnue (" + (ad ? "publicité" : "chargement ?") + "), non touché, n°" + sessionUltraNoVideo);
+            }
         }
         if (!ad && tapRetryButton(curScreen)) {
             noVideoRescans = 0;
@@ -1009,42 +1073,75 @@ public class AfreeBotService extends AccessibilityService {
 
     /** Ultra actif : Shorts uniquement (les modes Video / Chaine gardent la verification). */
     private boolean ultraOn() {
-        return prefs != null && prefs.ultra() && mode == Prefs.MODE_SHORTS && !vPending && !vRestoring;
+        return prefs != null && prefs.ultra() && mode == Prefs.MODE_SHORTS && !vPending && !vRestoring && ultraReady();
+    }
+
+    /**
+     * Ultra utilise la methode d'appui APPRISE sur ce telephone (clic du bouton, appui, appui long... : celle qui agit vraiment).
+     * Tant qu'elle n'est pas connue, les premieres videos se font en mode normal (avec verification) pour l'apprendre ;
+     * au bout de 12 videos sans reponse, Ultra demarre quand meme avec la methode standard.
+     */
+    private boolean ultraReady() {
+        return learner != null && (learner.locked() >= 0 || sessionSwipes >= 12);
     }
 
     /**
      * UN SEUL appui sur le coeur par video, toujours, sans lire sa couleur, sans capture, sans verification et sans
      * jamais passer une video (regle d'AFree : le j'aime est compte une fois, meme retire ensuite).
-     * Le bouton est toujours touche : s'il n'est pas encore affiche on relit (3 fois), puis on utilise ses coordonnees.
+     *  - methode d'appui = celle APPRISE sur ce telephone (clic du bouton, appui...), pas des coordonnees au hasard ;
+     *  - on touche quand l'ecran ne bouge plus (un appui pendant l'animation du defilement est avale) : la video et la position
+     *    du coeur doivent etre identiques sur deux lectures de suite (4 lectures au plus, puis on touche quand meme) ;
+     *  - la video doit avoir CHANGE depuis la derniere touchee (voir stepLike) : jamais deux appuis sur la meme video ;
+     *  - le bouton est toujours touche : introuvable -> relecture (3 fois), puis appui aux coordonnees du coeur.
      */
     private long ultraLike(AccessibilityNodeInfo root, Screen scr) {
         Targets t = findTargets(root);
         boolean have = prefs.hasLikeCalibration() || t.node != null || t.struct != null;
         int[] hp = heartPoint(t);
-        releaseTargets(t);
         if (!have && ultraWait < 3) {
+            releaseTargets(t);
             ultraWait++;
             setStatus(Lang.t("Ultra : bouton ❤ pas encore affiché, relecture…", "Ultra: ❤ button not shown yet, rereading…"));
             return 140;
         }
         ultraWait = 0;
         long sig = signatureOf(scr);
-        boolean repeat = sig != 0L && prefs.hasSeen(sig);        // sert seulement a decider d'actualiser le fil : on touche TOUJOURS
-        lastTapAt = SystemClock.uptimeMillis();
-        Path p = new Path();
-        p.moveTo(hp[0], hp[1]);
-        boolean ok = gesture(p, TextRules.ULTRA_TAP_MS);
+        long key = sig * 31L + hp[0] * 1009L + hp[1];
+        boolean stable = key == ultraKey;
+        ultraKey = key;
+        if (!stable && ultraSteady < 4) {
+            releaseTargets(t);
+            ultraSteady++;
+            return 70;
+        }
+        ultraSteady = 0;
+        boolean repeat = sig != 0L && prefs.hasSeen(sig);            // sert seulement a decider d'actualiser le fil : on touche TOUJOURS
+        int strat = learner.choose(applicability(t));
+        StringBuilder how = new StringBuilder();
+        boolean ok = doStrategy(strat, t, how);
+        releaseTargets(t);
+        if (!ok) {                                                   // methode inutilisable ici : appui direct sur le coeur
+            how.append("-> appui direct ");
+            lastTapAt = SystemClock.uptimeMillis();
+            Path p = new Path();
+            p.moveTo(hp[0], hp[1]);
+            ok = gesture(p, TextRules.ULTRA_TAP_MS + 20);
+        }
         if (!ok) {
             if (ultraFail < 3) {
                 ultraFail++;
+                ultraKey = 0L;
                 log("Ultra : geste refusé, nouvel essai (" + ultraFail + "/3)");
-                return 150;                                       // T_LIKE reste a faire : on retouche le coeur
+                return 150;                                          // T_LIKE reste a faire : on retouche le coeur
             }
             log("Ultra : geste refusé 3 fois, vidéo suivante");
         }
         ultraFail = 0;
+        ultraKey = 0L;
         tasksMask &= ~TextRules.T_LIKE;
         if (ok) {
+            ultraLastSig = sig;
+            ultraTapped = true;
             sessionLikes++;
             sessionUltra++;
             prefs.addLikes(1);
@@ -1052,7 +1149,7 @@ public class AfreeBotService extends AccessibilityService {
             if (!repeat) outcome = 1; else if (outcome != 1) outcome = 2;
             refreshStreak = 0;
             if (sessionUltra <= 3 || sessionUltra % 25 == 0) {
-                log("Ultra #" + sessionUltra + " : 1 appui sur ❤ (" + hp[0] + "," + hp[1] + ")" + (repeat ? " vidéo déjà vue" : ""));
+                log("Ultra #" + sessionUltra + " : 1 appui sur ❤ via " + how + (repeat ? "(vidéo déjà vue)" : ""));
             }
         }
         setStatus(Lang.t("Mode ULTRA : ", "ULTRA mode: ") + sessionUltra + Lang.t(" vidéos", " videos"));
@@ -3784,33 +3881,83 @@ public class AfreeBotService extends AccessibilityService {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
+    private TextView hudButton(String label, String desc, int stroke, int sizeDp) {
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextColor(0xFFFFFFFF);
+        tv.setTextSize(11);
+        tv.setTypeface(null, android.graphics.Typeface.BOLD);
+        tv.setGravity(Gravity.CENTER);
+        tv.setContentDescription(desc);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(0xE60B1220);
+        bg.setStroke(dp(2), stroke);
+        tv.setBackground(bg);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp));
+        lp.bottomMargin = dp(4);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
     private void showOverlay() {
         if (overlay != null) return;
         try {
             final WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+            final boolean hud = prefs != null && prefs.hud();
             TextView tv = new TextView(this);
             tv.setText("\u25A0");
             tv.setTextColor(0xFFFF4D8D);
             tv.setShadowLayer(dp(6), 0, 0, 0xFFFF2BD6);
-            tv.setTextSize(18);
+            tv.setTextSize(hud ? 15 : 18);
             tv.setGravity(Gravity.CENTER);
-            tv.setContentDescription(Lang.t("Arrêter AfreeBot", "Stop AfreeBot"));
+            tv.setContentDescription(Lang.t("Menu AfreeBot (arrêt)", "AfreeBot menu (stop)"));
             GradientDrawable bg = new GradientDrawable();
             bg.setShape(GradientDrawable.OVAL);
             bg.setColor(0xE60B1220);
             bg.setStroke(dp(2), 0xFFFF2BD6);
             tv.setBackground(bg);
 
-            final WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                    dp(48), dp(48),
-                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                            | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
-                    PixelFormat.TRANSLUCENT);
+            final View target;
+            final WindowManager.LayoutParams lp;
+            if (hud) {
+                // HUD « pro » compact : pause, vitesse, menu/arret. A gauche, hors des zones que le bot touche (coeur a droite, defilement au centre).
+                LinearLayout dock = new LinearLayout(this);
+                dock.setOrientation(LinearLayout.VERTICAL);
+                hudPauseBtn = hudButton("\u23F8", Lang.t("Pause / reprise", "Pause / resume"), 0xFF22D3EE, 40);
+                hudPauseBtn.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) { togglePause(); }
+                });
+                hudSpeedBtn = hudButton("", Lang.t("Vitesse Ultra (Max / Rapide / Sûr / désactivé)", "Ultra speed (Max / Fast / Safe / off)"), 0xFF22D3EE, 40);
+                hudSpeedBtn.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) { cycleUltraSpeed(); }
+                });
+                tv.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
+                dock.addView(hudPauseBtn);
+                dock.addView(hudSpeedBtn);
+                dock.addView(tv);
+                target = dock;
+                lp = new WindowManager.LayoutParams(
+                        WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+                        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                                | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                                | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                        PixelFormat.TRANSLUCENT);
+                lp.y = Math.round(screen()[1] * 0.50f);
+            } else {
+                target = tv;
+                lp = new WindowManager.LayoutParams(
+                        dp(48), dp(48),
+                        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                                | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                                | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                        PixelFormat.TRANSLUCENT);
+                lp.y = Math.round(screen()[1] * 0.62f);
+            }
             lp.gravity = Gravity.TOP | Gravity.START;
             lp.x = dp(6);
-            lp.y = Math.round(screen()[1] * 0.62f);
 
             final int slop = ViewConfiguration.get(this).getScaledTouchSlop();
             tv.setOnTouchListener(new View.OnTouchListener() {
@@ -3834,7 +3981,12 @@ public class AfreeBotService extends AccessibilityService {
                             if (moved) {
                                 lp.x = startX + Math.round(dx);
                                 lp.y = startY + Math.round(dy);
-                                try { wm.updateViewLayout(v, lp); } catch (Throwable ignored) { }
+                                try { wm.updateViewLayout(target, lp); } catch (Throwable ignored) { }
+                                if (hudText != null && hudLp != null) {
+                                    hudLp.x = lp.x + dp(46);
+                                    hudLp.y = lp.y + dp(4);
+                                    try { wm.updateViewLayout(hudText, hudLp); } catch (Throwable ignored) { }
+                                }
                             }
                             return true;
                         }
@@ -3850,14 +4002,113 @@ public class AfreeBotService extends AccessibilityService {
                     }
                 }
             });
-            wm.addView(tv, lp);
-            overlay = tv;
+            wm.addView(target, lp);
+            overlay = target;
             overlayLp = lp;
             overlayHidden = false;
+            if (hud) showHudText(wm, lp);
         } catch (Throwable t) {
             overlay = null;
             log("Bouton flottant indisponible : " + t.getMessage());
         }
+    }
+
+    /** Texte du HUD : 2 lignes courtes, fenetre qui laisse passer TOUTES les touches (elle ne gene jamais un geste du bot). */
+    private void showHudText(WindowManager wm, WindowManager.LayoutParams dockLp) {
+        if (hudText != null) return;
+        try {
+            TextView h = new TextView(this);
+            h.setTextSize(11);
+            h.setTextColor(0xFFE8F0FF);
+            h.setMaxLines(2);
+            h.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            h.setMaxWidth(Math.round(screen()[0] * 0.50f));
+            h.setPadding(dp(7), dp(3), dp(7), dp(3));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(8));
+            bg.setColor(0xB30B1220);
+            bg.setStroke(dp(1), 0x99FF2BD6);
+            h.setBackground(bg);
+            WindowManager.LayoutParams hl = new WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                    PixelFormat.TRANSLUCENT);
+            hl.gravity = Gravity.TOP | Gravity.START;
+            hl.x = dockLp.x + dp(46);
+            hl.y = dockLp.y + dp(4);
+            wm.addView(h, hl);
+            hudText = h;
+            hudLp = hl;
+            hudRefresh(true);
+        } catch (Throwable t) {
+            hudText = null;
+            hudLp = null;
+            log("HUD indisponible : " + t.getMessage());
+        }
+    }
+
+    private String hudSpeedLabel() {
+        if (!prefs.ultra()) return "OFF";
+        int sp = prefs.ultraSpeed();
+        return sp == 0 ? "MAX" : sp == 1 ? "RAP" : "S\u00DBR";
+    }
+
+    /** Met a jour le texte et les boutons du HUD (au plus ~6 fois par seconde). */
+    private void hudRefresh(boolean force) {
+        if (hudText == null || prefs == null) return;
+        long now = SystemClock.uptimeMillis();
+        if (!force && now - hudAt < 160) return;
+        hudAt = now;
+        try {
+            String m;
+            if (paused) m = Lang.t("PAUSE", "PAUSED");
+            else if (mode != Prefs.MODE_SHORTS) m = modeName(mode);
+            else if (prefs.ultra()) {
+                int sp = prefs.ultraSpeed();
+                m = "ULTRA \u00B7 " + (sp == 0 ? "Max" : sp == 1 ? Lang.t("Rapide", "Fast") : Lang.t("Sûr", "Safe"))
+                        + (ultraReady() ? "" : Lang.t(" (apprentissage)", " (learning)"));
+            } else m = prefs.turbo() ? "TURBO" : Lang.t("NORMAL", "NORMAL");
+            String st = status == null ? "" : status;
+            if (st.length() > 34) st = st.substring(0, 33) + "\u2026";
+            ((TextView) hudText).setText(m + " \u00B7 \u2764 " + sessionLikes + "\n" + st);
+            if (hudPauseBtn != null) hudPauseBtn.setText(paused ? "\u25B6" : "\u23F8");
+            if (hudSpeedBtn != null) hudSpeedBtn.setText(hudSpeedLabel());
+        } catch (Throwable ignored) { }
+    }
+
+    private void togglePause() {
+        paused = !paused;
+        long t = SystemClock.uptimeMillis();
+        lastActAt = t;
+        idleOkUntil = t + 5000L;
+        log(paused ? "Pause (HUD)" : "Reprise (HUD)");
+        if (!paused) {
+            planned = false;                 // on relit l'ecran avant d'agir
+            tasksMask = 0;
+            ultraKey = 0L;
+            ultraSame = 0;
+            setStatus(Lang.t("Reprise…", "Resuming…"));
+        }
+        hudRefresh(true);
+    }
+
+    /** Max -> Rapide -> Sur -> desactive (ancien mode) -> Max. Le choix est enregistre tout de suite. */
+    private void cycleUltraSpeed() {
+        if (!prefs.ultra()) {
+            prefs.setUltra(true);
+            prefs.setUltraSpeed(0);
+        } else if (prefs.ultraSpeed() < 2) {
+            prefs.setUltraSpeed(prefs.ultraSpeed() + 1);
+        } else {
+            prefs.setUltra(false);
+        }
+        ultraKey = 0L;
+        ultraSame = 0;
+        log("Vitesse (HUD) : " + hudSpeedLabel());
+        hudRefresh(true);
     }
 
     private void toggleMenu() {
@@ -3949,6 +4200,7 @@ public class AfreeBotService extends AccessibilityService {
             o.setAlpha(0f);
             overlayLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
             wm.updateViewLayout(o, overlayLp);
+            if (hudText != null) hudText.setAlpha(0f);
             overlayHidden = true;
             log("Bouton flottant caché (il reparaît au prochain démarrage)");
         } catch (Throwable ignored) { }
@@ -3956,12 +4208,18 @@ public class AfreeBotService extends AccessibilityService {
 
     private void hideOverlay() {
         View o = overlay;
+        View h = hudText;
         overlay = null;
         overlayLp = null;
-        if (o == null) return;
+        hudText = null;
+        hudLp = null;
+        hudPauseBtn = null;
+        hudSpeedBtn = null;
+        paused = false;
         try {
             WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
-            wm.removeViewImmediate(o);
+            if (h != null) wm.removeViewImmediate(h);
+            if (o != null) wm.removeViewImmediate(o);
         } catch (Throwable ignored) { }
     }
 

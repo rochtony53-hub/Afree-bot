@@ -338,7 +338,23 @@ final class TextRules {
     /** Vitesses : 0 = Max, 1 = Rapide (defaut), 2 = Sur. */
     static final int ULTRA_SPEEDS = 3;
     static final int ULTRA_TAP_MS = 70;                                   // duree de l'appui (un seul par video)
-    private static final int[] ULTRA_SETTLE = {170, 230, 380};           // attente apres le defilement
+    private static final int[] ULTRA_SETTLE = {200, 280, 420};           // attente apres le defilement
+
+    /** La video affichee a-t-elle change depuis la derniere video touchee ? (signature pseudo+legende, sinon empreinte de l'ecran) */
+    static boolean ultraVideoChanged(long sigNow, long sigLast, long fpNow, long fpLast) {
+        if (sigNow != 0L && sigLast != 0L) return sigNow != sigLast;
+        return fpNow == 0L || fpNow != fpLast;
+    }
+
+    static final int ULTRA_WAIT = 0, ULTRA_RESWIPE = 1, ULTRA_GIVEUP = 2;
+    static final int ULTRA_SAME_READS = 12;      // ~1,5 s d'attente de la nouvelle video
+    static final int ULTRA_MAX_RESWIPES = 2;
+
+    /** Video inchangee apres le defilement : attendre, redefiler (jamais un 2e appui sur la meme video), puis laisser la logique du fil. */
+    static int ultraSameAction(int sameReads, int reswipes) {
+        if (sameReads <= ULTRA_SAME_READS) return ULTRA_WAIT;
+        return reswipes < ULTRA_MAX_RESWIPES ? ULTRA_RESWIPE : ULTRA_GIVEUP;
+    }
 
     static int ultraSpeed(int v) { return v < 0 || v >= ULTRA_SPEEDS ? 1 : v; }
     static int ultraSettleMs(int speed) { return ULTRA_SETTLE[ultraSpeed(speed)]; }

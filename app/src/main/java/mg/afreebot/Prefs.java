@@ -13,6 +13,8 @@ final class Prefs {
     static final int DEF_MAX_DELAY_MS = 100;
     static final boolean DEF_FAST_MODE = true;
     static final boolean DEF_ULTRA = true;       // mode Ultra (Shorts) actif par defaut
+    static final boolean DEF_ULTRA_CHECK = true; // Ultra : attendre que la video change avant d'appuyer
+    static final boolean DEF_HUD = true;         // petit HUD (pause, vitesse, action) a l'ecran
     static final int DEF_ULTRA_SPEED = 1;        // 0 Max, 1 Rapide, 2 Sur
     static final int DEF_LIKE_PERCENT = 100;
     static final int DEF_MAX_LIKES = 0;          // 0 = illimite
@@ -69,6 +71,10 @@ final class Prefs {
     /** Mode Ultra (Shorts) : 1 appui sur le coeur a chaque video, sans lecture de la couleur ni verification. */
     boolean ultra() { return sp.getBoolean("ultra", DEF_ULTRA); }
     void setUltra(boolean v) { sp.edit().putBoolean("ultra", v).apply(); }
+    boolean ultraCheck() { return sp.getBoolean("ultra_check", DEF_ULTRA_CHECK); }
+    void setUltraCheck(boolean v) { sp.edit().putBoolean("ultra_check", v).apply(); }
+    boolean hud() { return sp.getBoolean("hud", DEF_HUD); }
+    void setHud(boolean v) { sp.edit().putBoolean("hud", v).apply(); }
     int ultraSpeed() { return TextRules.ultraSpeed(sp.getInt("ultra_speed", DEF_ULTRA_SPEED)); }
     void setUltraSpeed(int v) { sp.edit().putInt("ultra_speed", TextRules.ultraSpeed(v)).apply(); }
     boolean dedupe() { return sp.getBoolean("dedupe", true); }
@@ -267,6 +273,8 @@ final class Prefs {
         setTurbo(false);
         setUltra(DEF_ULTRA);
         setUltraSpeed(DEF_ULTRA_SPEED);
+        setUltraCheck(DEF_ULTRA_CHECK);
+        setHud(DEF_HUD);
         setTaskShuffle(true);
         setCommentsText("");
         clearLikedRef();

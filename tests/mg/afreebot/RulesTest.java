@@ -424,6 +424,19 @@ public class RulesTest {
         check("U4: Max plus rapide que Rapide plus rapide que Sur",
                 TextRules.ultraSettleMs(0) < TextRules.ultraSettleMs(1) && TextRules.ultraSettleMs(1) < TextRules.ultraSettleMs(2));
 
+        // 11) Ultra : la video a-t-elle change ? (jamais 2 appuis sur la meme video)
+        check("V1: meme signature = pas change", !TextRules.ultraVideoChanged(111L, 111L, 5L, 6L));
+        check("V2: autre signature = change (meme si l'empreinte est pareille)", TextRules.ultraVideoChanged(222L, 111L, 5L, 5L));
+        check("V3: sans signature, meme empreinte = pas change", !TextRules.ultraVideoChanged(0L, 111L, 5L, 5L));
+        check("V4: sans signature, empreinte differente = change", TextRules.ultraVideoChanged(0L, 0L, 5L, 6L));
+        check("V5: ecran illisible (empreinte 0) = on ne bloque pas", TextRules.ultraVideoChanged(0L, 0L, 0L, 6L));
+        check("V6: on attend d'abord", TextRules.ultraSameAction(1, 0) == TextRules.ULTRA_WAIT
+                && TextRules.ultraSameAction(TextRules.ULTRA_SAME_READS, 0) == TextRules.ULTRA_WAIT);
+        check("V7: puis on redefile (jamais un 2e appui)", TextRules.ultraSameAction(TextRules.ULTRA_SAME_READS + 1, 0) == TextRules.ULTRA_RESWIPE
+                && TextRules.ultraSameAction(TextRules.ULTRA_SAME_READS + 1, 1) == TextRules.ULTRA_RESWIPE);
+        check("V8: apres 2 defilements inutiles on laisse la logique du fil",
+                TextRules.ultraSameAction(TextRules.ULTRA_SAME_READS + 1, TextRules.ULTRA_MAX_RESWIPES) == TextRules.ULTRA_GIVEUP);
+
         System.out.println("Regles : " + total + " verifications, " + fails + " echec(s)");
         System.exit(fails == 0 ? 0 : 1);
     }

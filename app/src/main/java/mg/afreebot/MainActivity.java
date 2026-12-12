@@ -89,6 +89,9 @@ public class MainActivity extends Activity {
     private CheckBox cbDedupe;
     private CheckBox cbTurbo;
     private CheckBox cbUltra;
+    private CheckBox cbUltraCheck;
+    private CheckBox cbHud;
+    private boolean syncingUi;
     private RadioGroup rgUltraSpeed;
     private final RadioButton[] rbUltra = new RadioButton[3];
     private CheckBox cbTaskLike;
@@ -145,9 +148,39 @@ public class MainActivity extends Activity {
         return Lang.t(fr, en);
     }
 
+    /** Vitesse et verification de video : actives seulement quand « Mode ULTRA » est coche (sinon grises = ancien mode). */
+    private void applyUltraEnabled() {
+        boolean on = cbUltra != null && cbUltra.isChecked();
+        float a = on ? 1f : 0.45f;
+        if (rgUltraSpeed != null) {
+            rgUltraSpeed.setAlpha(a);
+            for (int i = 0; i < 3; i++) if (rbUltra[i] != null) rbUltra[i].setEnabled(on);
+        }
+        if (cbUltraCheck != null) {
+            cbUltraCheck.setEnabled(on);
+            cbUltraCheck.setAlpha(a);
+        }
+    }
+
+    /** Le HUD du bot peut changer la vitesse / desactiver Ultra : on relit les reglages en revenant dans l'application. */
+    private void syncUltraUi() {
+        if (cbUltra == null) return;
+        syncingUi = true;
+        try {
+            cbUltra.setChecked(prefs.ultra());
+            cbUltraCheck.setChecked(prefs.ultraCheck());
+            cbHud.setChecked(prefs.hud());
+            rbUltra[prefs.ultraSpeed()].setChecked(true);
+        } finally {
+            syncingUi = false;
+        }
+        applyUltraEnabled();
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        syncUltraUi();
         refresh();
         maybeShowRestrictedHelp();
         ui.removeCallbacks(refresher);
@@ -493,7 +526,7 @@ public class MainActivity extends Activity {
         settings.addView(speedLabel, slp);
         rgUltraSpeed = new RadioGroup(this);
         rgUltraSpeed.setOrientation(RadioGroup.HORIZONTAL);
-        String[] spNames = {t("Max (~0,5 s)", "Max (~0.5 s)"), t("Rapide (~0,7 s)", "Fast (~0.7 s)"), t("Sûr (~1 s)", "Safe (~1 s)")};
+        String[] spNames = {t("Max (~0,7 s)", "Max (~0.7 s)"), t("Rapide (~0,9 s)", "Fast (~0.9 s)"), t("Sûr (~1,2 s)", "Safe (~1.2 s)")};
         for (int i = 0; i < 3; i++) {
             RadioButton rb = new RadioButton(this);
             rb.setId(View.generateViewId());
@@ -508,6 +541,51 @@ public class MainActivity extends Activity {
         }
         rbUltra[prefs.ultraSpeed()].setChecked(true);
         settings.addView(rgUltraSpeed, new LinearLayout.LayoutParams(MATCH, WRAP));
+        cbUltraCheck = new CheckBox(this);
+        cbUltraCheck.setText(t("Ultra : attendre que la vidéo ait changé avant d'appuyer (jamais 2 appuis sur la même vidéo si le défilement est en retard)",
+                "Ultra: wait until the video has changed before tapping (never 2 taps on the same video if scrolling is late)"));
+        cbUltraCheck.setTextColor(c(R.color.text));
+        cbUltraCheck.setTextSize(13);
+        cbUltraCheck.setButtonTintList(new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{c(R.color.pink), c(R.color.muted)}));
+        cbUltraCheck.setChecked(prefs.ultraCheck());
+        settings.addView(cbUltraCheck, new LinearLayout.LayoutParams(MATCH, WRAP));
+        cbHud = new CheckBox(this);
+        cbHud.setText(t("Afficher le HUD à l'écran (pause, vitesse, action) : petit, à gauche, ne gêne jamais les appuis du bot",
+                "Show the on-screen HUD (pause, speed, action): small, on the left, never in the bot's way"));
+        cbHud.setTextColor(c(R.color.text));
+        cbHud.setTextSize(13);
+        cbHud.setButtonTintList(new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{c(R.color.cyan), c(R.color.muted)}));
+        cbHud.setChecked(prefs.hud());
+        settings.addView(cbHud, new LinearLayout.LayoutParams(MATCH, WRAP));
+        // Chaque case est enregistree tout de suite : decochee = l'ancien comportement (AfreeBot 1.9.x), cochee = le nouveau.
+        cbUltra.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                if (syncingUi) return;
+                prefs.setUltra(on);
+                applyUltraEnabled();
+            }
+        });
+        cbUltraCheck.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                if (!syncingUi) prefs.setUltraCheck(on);
+            }
+        });
+        cbHud.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                if (!syncingUi) prefs.setHud(on);
+            }
+        });
+        rgUltraSpeed.setOnCheckedChangeListener(new RadioGroup.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(RadioGroup g, int id) {
+                if (syncingUi) return;
+                for (int i = 0; i < 3; i++) if (rbUltra[i].getId() == id) prefs.setUltraSpeed(i);
+            }
+        });
+        applyUltraEnabled();
         cbTurbo = new CheckBox(this);
         cbTurbo.setText(t("Mode Turbo (Shorts) : ~1 j'aime par seconde, vérification d'un j'aime sur 4 seulement (désactivé par défaut ; sans effet si Ultra est actif)",
                 "Turbo mode (Shorts): ~1 like per second, only 1 like in 4 is verified (off by default; no effect while Ultra is on)"));
@@ -1246,7 +1324,7 @@ public class MainActivity extends Activity {
                     + prefs.totalFollows() + " follows"
                     + (running ? "\nSession: " + AfreeBotService.sessionLikes + " like(s)"
                     + (AfreeBotService.sessionUnverified > 0 ? " (incl. " + AfreeBotService.sessionUnverified + " unverified)" : "")
-                    + (AfreeBotService.sessionUltra > 0 ? " [Ultra: " + AfreeBotService.sessionUltra + " taps]" : "")
+                    + (AfreeBotService.sessionUltra > 0 ? " [Ultra: " + AfreeBotService.sessionUltra + " taps" + (AfreeBotService.sessionUltraNoVideo > 0 ? ", " + AfreeBotService.sessionUltraNoVideo + " screen(s) without video" : "") + "]" : "")
                     + " · " + AfreeBotService.sessionComments + " comment(s) · "
                     + AfreeBotService.sessionFollows + " follow(s) · "
                     + AfreeBotService.sessionRefreshes + " refresh(es)" : ""));
@@ -1631,6 +1709,8 @@ public class MainActivity extends Activity {
         prefs.setDedupe(cbDedupe.isChecked());
         prefs.setTurbo(cbTurbo.isChecked());
         prefs.setUltra(cbUltra.isChecked());
+        prefs.setUltraCheck(cbUltraCheck.isChecked());
+        prefs.setHud(cbHud.isChecked());
         for (int i = 0; i < 3; i++) if (rbUltra[i].isChecked()) prefs.setUltraSpeed(i);
         prefs.saveTasks(cbTaskLike.isChecked(), cbTaskFollow.isChecked(), cbTaskComment.isChecked(),
                 cbTaskRandom.isChecked());
@@ -1660,6 +1740,8 @@ public class MainActivity extends Activity {
         cbDedupe.setChecked(true);
         cbTurbo.setChecked(false);
         cbUltra.setChecked(Prefs.DEF_ULTRA);
+        cbUltraCheck.setChecked(Prefs.DEF_ULTRA_CHECK);
+        cbHud.setChecked(Prefs.DEF_HUD);
         rbUltra[Prefs.DEF_ULTRA_SPEED].setChecked(true);
         cbTaskLike.setChecked(true);
         cbTaskFollow.setChecked(false);
