@@ -334,6 +334,15 @@ final class TextRules {
      * (0 = inconnue). Se tromper vers "deja aime" est sans danger (on saute la video) ; se tromper
      * vers "pas aime" retirerait un j'aime : le seuil reste donc bas.
      */
+    // ---- Mode Ultra : appuis sur le coeur sans lecture ni verification ----
+    /** Vitesses : 0 = Max, 1 = Rapide (defaut), 2 = Sur. */
+    static final int ULTRA_SPEEDS = 3;
+    static final int ULTRA_TAP_MS = 70;                                   // duree de l'appui (un seul par video)
+    private static final int[] ULTRA_SETTLE = {170, 230, 380};           // attente apres le defilement
+
+    static int ultraSpeed(int v) { return v < 0 || v >= ULTRA_SPEEDS ? 1 : v; }
+    static int ultraSettleMs(int speed) { return ULTRA_SETTLE[ultraSpeed(speed)]; }
+
     static float likedThreshold(float ref) {
         if (ref <= 0.05f) return RATIO_LIKED;
         return Math.max(0.08f, Math.min(0.35f, ref * 0.5f));

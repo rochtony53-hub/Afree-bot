@@ -36,6 +36,8 @@ import android.widget.ImageView;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -86,6 +88,9 @@ public class MainActivity extends Activity {
     private CheckBox cbFast;
     private CheckBox cbDedupe;
     private CheckBox cbTurbo;
+    private CheckBox cbUltra;
+    private RadioGroup rgUltraSpeed;
+    private final RadioButton[] rbUltra = new RadioButton[3];
     private CheckBox cbTaskLike;
     private CheckBox cbTaskFollow;
     private CheckBox cbTaskComment;
@@ -459,9 +464,53 @@ public class MainActivity extends Activity {
                 new int[]{c(R.color.green), c(R.color.muted)}));
         cbDedupe.setChecked(prefs.dedupe());
         settings.addView(cbDedupe, new LinearLayout.LayoutParams(MATCH, WRAP));
+        cbUltra = new CheckBox(this);
+        cbUltra.setText(t("Mode ULTRA (Shorts) : touche TOUJOURS le cœur, 1 appui par vidéo, sans lire sa couleur ni vérifier (activé par défaut)",
+                "ULTRA mode (Shorts): ALWAYS taps the heart, 1 tap per video, no colour reading, no verification (on by default)"));
+        cbUltra.setTextColor(c(R.color.text));
+        cbUltra.setTextSize(13);
+        cbUltra.setButtonTintList(new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{c(R.color.pink), c(R.color.muted)}));
+        cbUltra.setChecked(prefs.ultra());
+        LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        ulp.topMargin = dp(12);
+        settings.addView(cbUltra, ulp);
+        TextView ultraNote = new TextView(this);
+        ultraNote.setText(t("Un seul appui sur le ❤ par vidéo, sans regarder si la vidéo est déjà aimée (AFree compte le j'aime une fois, même retiré ensuite). "
+                        + "Le compteur compte les appuis (non vérifiés). Ignore : % de j'aime, anti-doublons, attente min/max.",
+                "One single tap on the ❤ per video, without checking whether the video is already liked (AFree counts a like once, even if removed later). "
+                        + "The counter counts taps (unverified). Ignores: like %, anti-duplicates, min/max wait."));
+        ultraNote.setTextColor(c(R.color.muted));
+        ultraNote.setTextSize(11);
+        settings.addView(ultraNote, new LinearLayout.LayoutParams(MATCH, WRAP));
+        TextView speedLabel = new TextView(this);
+        speedLabel.setText(t("Vitesse Ultra", "Ultra speed"));
+        speedLabel.setTextColor(c(R.color.muted));
+        speedLabel.setTextSize(12);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        slp.topMargin = dp(8);
+        settings.addView(speedLabel, slp);
+        rgUltraSpeed = new RadioGroup(this);
+        rgUltraSpeed.setOrientation(RadioGroup.HORIZONTAL);
+        String[] spNames = {t("Max (~0,5 s)", "Max (~0.5 s)"), t("Rapide (~0,7 s)", "Fast (~0.7 s)"), t("Sûr (~1 s)", "Safe (~1 s)")};
+        for (int i = 0; i < 3; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setId(View.generateViewId());
+            rb.setText(spNames[i]);
+            rb.setTextColor(c(R.color.text));
+            rb.setTextSize(12);
+            rb.setButtonTintList(new ColorStateList(
+                    new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                    new int[]{c(R.color.pink), c(R.color.muted)}));
+            rbUltra[i] = rb;
+            rgUltraSpeed.addView(rb);
+        }
+        rbUltra[prefs.ultraSpeed()].setChecked(true);
+        settings.addView(rgUltraSpeed, new LinearLayout.LayoutParams(MATCH, WRAP));
         cbTurbo = new CheckBox(this);
-        cbTurbo.setText(t("Mode Turbo (Shorts) : ~1 j'aime par seconde, vérification d'un j'aime sur 4 seulement (désactivé par défaut)",
-                "Turbo mode (Shorts): ~1 like per second, only 1 like in 4 is verified (off by default)"));
+        cbTurbo.setText(t("Mode Turbo (Shorts) : ~1 j'aime par seconde, vérification d'un j'aime sur 4 seulement (désactivé par défaut ; sans effet si Ultra est actif)",
+                "Turbo mode (Shorts): ~1 like per second, only 1 like in 4 is verified (off by default; no effect while Ultra is on)"));
         cbTurbo.setTextColor(c(R.color.text));
         cbTurbo.setTextSize(13);
         cbTurbo.setButtonTintList(new ColorStateList(
@@ -1197,6 +1246,7 @@ public class MainActivity extends Activity {
                     + prefs.totalFollows() + " follows"
                     + (running ? "\nSession: " + AfreeBotService.sessionLikes + " like(s)"
                     + (AfreeBotService.sessionUnverified > 0 ? " (incl. " + AfreeBotService.sessionUnverified + " unverified)" : "")
+                    + (AfreeBotService.sessionUltra > 0 ? " [Ultra: " + AfreeBotService.sessionUltra + " taps]" : "")
                     + " · " + AfreeBotService.sessionComments + " comment(s) · "
                     + AfreeBotService.sessionFollows + " follow(s) · "
                     + AfreeBotService.sessionRefreshes + " refresh(es)" : ""));
@@ -1206,6 +1256,7 @@ public class MainActivity extends Activity {
                     + prefs.totalFollows() + " suivis"
                     + (running ? "\nSession : " + AfreeBotService.sessionLikes + " j'aime"
                     + (AfreeBotService.sessionUnverified > 0 ? " (dont " + AfreeBotService.sessionUnverified + " non vérifié(s))" : "")
+                    + (AfreeBotService.sessionUltra > 0 ? " [Ultra : " + AfreeBotService.sessionUltra + " appuis]" : "")
                     + " · " + AfreeBotService.sessionComments + " commentaire(s) · "
                     + AfreeBotService.sessionFollows + " suivi(s) · "
                     + AfreeBotService.sessionRefreshes + " actualisation(s)" : ""));
@@ -1579,6 +1630,8 @@ public class MainActivity extends Activity {
         prefs.setFastMode(cbFast.isChecked());
         prefs.setDedupe(cbDedupe.isChecked());
         prefs.setTurbo(cbTurbo.isChecked());
+        prefs.setUltra(cbUltra.isChecked());
+        for (int i = 0; i < 3; i++) if (rbUltra[i].isChecked()) prefs.setUltraSpeed(i);
         prefs.saveTasks(cbTaskLike.isChecked(), cbTaskFollow.isChecked(), cbTaskComment.isChecked(),
                 cbTaskRandom.isChecked());
         prefs.setTaskShuffle(cbTaskShuffle.isChecked());
@@ -1606,6 +1659,8 @@ public class MainActivity extends Activity {
         cbFast.setChecked(Prefs.DEF_FAST_MODE);
         cbDedupe.setChecked(true);
         cbTurbo.setChecked(false);
+        cbUltra.setChecked(Prefs.DEF_ULTRA);
+        rbUltra[Prefs.DEF_ULTRA_SPEED].setChecked(true);
         cbTaskLike.setChecked(true);
         cbTaskFollow.setChecked(false);
         cbTaskComment.setChecked(false);

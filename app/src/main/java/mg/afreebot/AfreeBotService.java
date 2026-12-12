@@ -154,6 +154,9 @@ public class AfreeBotService extends AccessibilityService {
     private static final int TURBO_SAMPLE = 4;   // mode Turbo : 1 j'aime sur 4 est reverifie (capture apres l'appui)
     private int turboStreak;             // j'aime Turbo consecutifs sans verification
     private int turboOffUntil;           // Turbo suspendu tant que sessionLikes < cette valeur (apres un j'aime sans effet)
+    static volatile int sessionUltra;    // j'aime envoyes en mode Ultra (1 appui, non verifie) pendant la session
+    private int ultraWait;               // Ultra : relectures avant d'utiliser les coordonnees (bouton pas encore affiche)
+    private int ultraFail;               // Ultra : gestes refuses de suite sur la video courante
     static volatile int sessionTurbo;    // j'aime envoyes en Turbo (non reverifies) pendant la session
     private int probeConfirm;            // relectures de la couleur du coeur sur une video deja vue
     private int recoverCount;            // reprises automatiques dans la fenetre courante
@@ -395,6 +398,9 @@ public class AfreeBotService extends AccessibilityService {
         sessionLikes = 0;
         sessionUnverified = 0;
         sessionTurbo = 0;
+        sessionUltra = 0;
+        ultraWait = 0;
+        ultraFail = 0;
         turboStreak = 0;
         turboOffUntil = 0;
         recoverCount = 0;
@@ -461,7 +467,7 @@ public class AfreeBotService extends AccessibilityService {
                 next = 2000;
             }
         }
-        if (running) handler.postDelayed(tick, Math.max(60L, next));
+        if (running) handler.postDelayed(tick, Math.max(ultraOn() ? 25L : 60L, next));
     }
 
     /** Une etape de la boucle. Retourne le delai (ms) avant la suivante. */
@@ -482,7 +488,7 @@ public class AfreeBotService extends AccessibilityService {
                 gestureFails++;
                 log("Geste sans réponse");
             } else {
-                return 250;
+                return ultraOn() ? 40 : 250;
             }
         }
         if (gestureFails >= 5) {
@@ -875,6 +881,7 @@ public class AfreeBotService extends AccessibilityService {
             setStatus(Lang.t("En cours : ", "Running: ") + taskNames(tasksMask));
         }
         int next = TextRules.nextTask(taskOrder, tasksMask);
+        if (next == TextRules.T_LIKE && ultraOn()) return ultraLike(root, scr);
         if (next == TextRules.T_LIKE) {
             boolean probing = canProbe();
             if (probing) {
@@ -993,7 +1000,63 @@ public class AfreeBotService extends AccessibilityService {
             return 250;
         }
         phase = PH_SWIPE;
-        return 120;
+        return ultraOn() ? 30 : 120;
+    }
+
+    // =====================================================================
+    //  Mode Ultra (Shorts) : le coeur est TOUJOURS touche, une fois par video, sans lire sa couleur
+    // =====================================================================
+
+    /** Ultra actif : Shorts uniquement (les modes Video / Chaine gardent la verification). */
+    private boolean ultraOn() {
+        return prefs != null && prefs.ultra() && mode == Prefs.MODE_SHORTS && !vPending && !vRestoring;
+    }
+
+    /**
+     * UN SEUL appui sur le coeur par video, toujours, sans lire sa couleur, sans capture, sans verification et sans
+     * jamais passer une video (regle d'AFree : le j'aime est compte une fois, meme retire ensuite).
+     * Le bouton est toujours touche : s'il n'est pas encore affiche on relit (3 fois), puis on utilise ses coordonnees.
+     */
+    private long ultraLike(AccessibilityNodeInfo root, Screen scr) {
+        Targets t = findTargets(root);
+        boolean have = prefs.hasLikeCalibration() || t.node != null || t.struct != null;
+        int[] hp = heartPoint(t);
+        releaseTargets(t);
+        if (!have && ultraWait < 3) {
+            ultraWait++;
+            setStatus(Lang.t("Ultra : bouton ❤ pas encore affiché, relecture…", "Ultra: ❤ button not shown yet, rereading…"));
+            return 140;
+        }
+        ultraWait = 0;
+        long sig = signatureOf(scr);
+        boolean repeat = sig != 0L && prefs.hasSeen(sig);        // sert seulement a decider d'actualiser le fil : on touche TOUJOURS
+        lastTapAt = SystemClock.uptimeMillis();
+        Path p = new Path();
+        p.moveTo(hp[0], hp[1]);
+        boolean ok = gesture(p, TextRules.ULTRA_TAP_MS);
+        if (!ok) {
+            if (ultraFail < 3) {
+                ultraFail++;
+                log("Ultra : geste refusé, nouvel essai (" + ultraFail + "/3)");
+                return 150;                                       // T_LIKE reste a faire : on retouche le coeur
+            }
+            log("Ultra : geste refusé 3 fois, vidéo suivante");
+        }
+        ultraFail = 0;
+        tasksMask &= ~TextRules.T_LIKE;
+        if (ok) {
+            sessionLikes++;
+            sessionUltra++;
+            prefs.addLikes(1);
+            if (sig != 0L) prefs.markSeen(sig);
+            if (!repeat) outcome = 1; else if (outcome != 1) outcome = 2;
+            refreshStreak = 0;
+            if (sessionUltra <= 3 || sessionUltra % 25 == 0) {
+                log("Ultra #" + sessionUltra + " : 1 appui sur ❤ (" + hp[0] + "," + hp[1] + ")" + (repeat ? " vidéo déjà vue" : ""));
+            }
+        }
+        setStatus(Lang.t("Mode ULTRA : ", "ULTRA mode: ") + sessionUltra + Lang.t(" vidéos", " videos"));
+        return 30;
     }
 
     /** Lance la lecture de la couleur du coeur (asynchrone). false = indisponible. */
@@ -1522,7 +1585,8 @@ public class AfreeBotService extends AccessibilityService {
         tasksMask = 0;
         swipedSince = true;
         phase = PH_LIKE;
-        long settle = prefs.fastMode() ? 220 + rnd.nextInt(110) : 1200 + rnd.nextInt(600);
+        long settle = ultraOn() ? TextRules.ultraSettleMs(prefs.ultraSpeed()) + rnd.nextInt(40)
+                : prefs.fastMode() ? 220 + rnd.nextInt(110) : 1200 + rnd.nextInt(600);
         noVideoRescans = 0;
         int pe = prefs.pauseEvery();
         if (pe > 0 && sessionSwipes % pe == 0) {
@@ -3660,19 +3724,23 @@ public class AfreeBotService extends AccessibilityService {
         Path p = new Path();
         p.moveTo(x0, y0);
         p.lineTo(x1, y1);
-        return gesture(p, prefs.fastMode() ? 110 + rnd.nextInt(70) : 220 + rnd.nextInt(180));
+        return gesture(p, ultraOn() ? 90 + rnd.nextInt(40) : prefs.fastMode() ? 110 + rnd.nextInt(70) : 220 + rnd.nextInt(180));
     }
 
     private boolean gesture(Path p, long durationMs) {
         GestureDescription.Builder b = new GestureDescription.Builder();
         b.addStroke(new GestureDescription.StrokeDescription(p, 0, Math.max(1L, durationMs)));
+        return dispatch(b.build());
+    }
+
+    private boolean dispatch(GestureDescription desc) {
         gestureBusy = true;
         gestureStartedAt = SystemClock.uptimeMillis();
         lastActAt = gestureStartedAt;
         stallResets = 0;
         boolean accepted;
         try {
-            accepted = dispatchGesture(b.build(), new GestureResultCallback() {
+            accepted = dispatchGesture(desc, new GestureResultCallback() {
                 @Override public void onCompleted(GestureDescription d) {
                     gestureBusy = false;
                     gestureFails = 0;

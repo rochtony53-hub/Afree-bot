@@ -417,6 +417,13 @@ public class RulesTest {
         float thr9 = TextRules.likedThreshold(0.19f);
         check("S9: seuil appris < 12 % et > 5 %", thr9 < 0.12f && thr9 > 0.05f);
 
+        // 10) mode Ultra : vitesses (un seul appui par video)
+        check("U1: vitesse inconnue -> Rapide", TextRules.ultraSpeed(-1) == 1 && TextRules.ultraSpeed(3) == 1 && TextRules.ultraSpeed(99) == 1);
+        check("U2: vitesses 0/1/2 conservees", TextRules.ultraSpeed(0) == 0 && TextRules.ultraSpeed(1) == 1 && TextRules.ultraSpeed(2) == 2);
+        for (int sp = 0; sp < TextRules.ULTRA_SPEEDS; sp++) check("U3: attente positive (vitesse " + sp + ")", TextRules.ultraSettleMs(sp) > 0);
+        check("U4: Max plus rapide que Rapide plus rapide que Sur",
+                TextRules.ultraSettleMs(0) < TextRules.ultraSettleMs(1) && TextRules.ultraSettleMs(1) < TextRules.ultraSettleMs(2));
+
         System.out.println("Regles : " + total + " verifications, " + fails + " echec(s)");
         System.exit(fails == 0 ? 0 : 1);
     }

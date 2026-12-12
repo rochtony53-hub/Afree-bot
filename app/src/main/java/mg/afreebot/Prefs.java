@@ -12,6 +12,8 @@ final class Prefs {
     static final int DEF_MIN_DELAY_MS = 100;     // 0,1 s : vitesse par defaut
     static final int DEF_MAX_DELAY_MS = 100;
     static final boolean DEF_FAST_MODE = true;
+    static final boolean DEF_ULTRA = true;       // mode Ultra (Shorts) actif par defaut
+    static final int DEF_ULTRA_SPEED = 1;        // 0 Max, 1 Rapide, 2 Sur
     static final int DEF_LIKE_PERCENT = 100;
     static final int DEF_MAX_LIKES = 0;          // 0 = illimite
     static final int DEF_PAUSE_EVERY = 0;        // 0 = pas de pause
@@ -64,6 +66,11 @@ final class Prefs {
     /** Mode Turbo (Shorts), OPTIONNEL (defaut : non) : ~1 j'aime/s, verification d'1 j'aime sur 4 seulement. */
     boolean turbo() { return sp.getBoolean("turbo", false); }
     void setTurbo(boolean v) { sp.edit().putBoolean("turbo", v).apply(); }
+    /** Mode Ultra (Shorts) : 1 appui sur le coeur a chaque video, sans lecture de la couleur ni verification. */
+    boolean ultra() { return sp.getBoolean("ultra", DEF_ULTRA); }
+    void setUltra(boolean v) { sp.edit().putBoolean("ultra", v).apply(); }
+    int ultraSpeed() { return TextRules.ultraSpeed(sp.getInt("ultra_speed", DEF_ULTRA_SPEED)); }
+    void setUltraSpeed(int v) { sp.edit().putInt("ultra_speed", TextRules.ultraSpeed(v)).apply(); }
     boolean dedupe() { return sp.getBoolean("dedupe", true); }
     void setDedupe(boolean v) { sp.edit().putBoolean("dedupe", v).apply(); }
 
@@ -258,6 +265,8 @@ final class Prefs {
         saveRefresh(DEF_REFRESH_AFTER, DEF_REFRESH_X_PERMILLE, DEF_REFRESH_Y_PERMILLE);
         saveTasks(true, false, false, false);
         setTurbo(false);
+        setUltra(DEF_ULTRA);
+        setUltraSpeed(DEF_ULTRA_SPEED);
         setTaskShuffle(true);
         setCommentsText("");
         clearLikedRef();

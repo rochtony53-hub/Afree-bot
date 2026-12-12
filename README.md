@@ -59,6 +59,15 @@ compteur lu, bouton actualiser…). Collez-le pour comprendre pourquoi un télé
 
 Positions par défaut : ❤ X 91,4 % · Y 46,9 % ; ↻ X 90,7 % · Y 8,0 % (mesurées sur un écran 1080×2400).
 
+## Nouveautés 1.10.0 : mode ULTRA (Shorts), actif par défaut
+- En mode Ultra, le bot touche **toujours le ❤, UNE SEULE FOIS par vidéo**, sans lire sa couleur, sans capture, sans vérification et **sans jamais passer une vidéo**
+  (AFree compte le j'aime une fois par vidéo, même retiré ensuite, et le remettre ne rajoute rien : l'état du cœur n'a donc pas besoin d'être lu).
+- Le bouton est cherché (description, colonne de droite, calibration) ; s'il n'est pas encore affiché, relecture 3 fois, puis ses coordonnées sont utilisées : il n'est jamais ignoré.
+- **Vitesse** (Réglages) : Max (~0,5 s par vidéo), **Rapide (~0,7 s, par défaut)**, Sûr (~1 s). Ordres de grandeur : la vitesse réelle dépend du téléphone et du chargement d'AFree.
+- Ultra ignore : « % de j'aime », anti-doublons, attente min/max, mode Turbo. Les publicités / écrans sans vidéo ne sont toujours jamais touchés. Le fil qui boucle est toujours actualisé.
+- Le compteur compte les **appuis** (non vérifiés) : « [Ultra : N appuis] ». Décochez « Mode ULTRA » pour revenir au comportement vérifié.
+- Shorts uniquement : les modes Vidéo / Chaîne gardent leur logique actuelle.
+
 ## Nouveautés 1.9.22 : jeton avec HEURE limite (« jusqu'à 23h »)
 
 - Nouveau format de jeton (version 5) : date limite **+ heure limite** (par tranches de 10 min). Le jeton cesse de marcher à l'heure choisie ce jour-là (heure du téléphone du client, Madagascar = UTC+3), contrôlée aussi avec l'heure en ligne.
