@@ -431,6 +431,13 @@ public class AfreeBotService extends AccessibilityService {
         ultraLastSig = 0L;
         ultraTapped = false;
         hudVidN = 0;
+        blindHave = false;
+        blindWasActive = false;
+        blindDisabled = false;
+        blindOffUntil = 0;
+        blindFailTotal = 0;
+        blindBad = 0;
+        blindTaps = 0;
         hudLikeN = 0;
         sessionUltraLiked = 0;
         ultraSame = 0;
@@ -534,7 +541,7 @@ public class AfreeBotService extends AccessibilityService {
                 gestureFails++;
                 log("Geste sans réponse");
             } else {
-                return ultraOn() ? 40 : 250;
+                return ultraOn() ? 15 : 250;
             }
         }
         if (gestureFails >= 5) {
@@ -545,6 +552,13 @@ public class AfreeBotService extends AccessibilityService {
         if (target.isEmpty()) {
             stopInternal(Lang.t("aucune application AFree choisie", "no AFree app selected"));
             return 1000;
+        }
+
+        if (blindActive()) {                       // Max « eclair » : pas de lecture d'ecran a chaque video
+            long br = blindStep(target);
+            if (br >= 0) return br;
+        } else {
+            blindWasActive = false;
         }
 
         AccessibilityNodeInfo root = getRootInActiveWindow();
@@ -1193,6 +1207,10 @@ public class AfreeBotService extends AccessibilityService {
         ultraKey = 0L;
         tasksMask &= ~TextRules.T_LIKE;
         if (ok) {
+            blindX = hp[0];                              // point d'appui connu : sert au mode eclair
+            blindY = hp[1];
+            blindLong = strat == LikeLearner.COORD_LONG;
+            blindHave = true;
             ultraLastSig = sig;
             ultraTapped = true;
             sessionLikes++; hudNoteLike();
@@ -1207,6 +1225,223 @@ public class AfreeBotService extends AccessibilityService {
         }
         setStatus(Lang.t("Mode ULTRA : ", "ULTRA mode: ") + sessionUltra + Lang.t(" vidéos", " videos"));
         return 30;
+    }
+
+    // =====================================================================
+    //  Max « eclair » : coeur -> defilement -> coeur ... sans relire l'ecran a chaque video.
+    //  Toutes les 8 videos : un controle (AFree au premier plan, une video, elle a bien change, le coeur est la ou on appuie,
+    //  et l'appui fait bien devenir le coeur orange). Tout doute -> retour a la methode complete.
+    // =====================================================================
+
+    private static final int BLIND_CHECK_EVERY = 8;
+    private static final long BLIND_SETTLE_MS = 250;     // attente apres le defilement avant d'appuyer (l'animation se termine)
+    private boolean fastSwipe;
+    private boolean blindHave, blindLong, blindWasActive, blindVerify, blindDisabled;
+    private float blindX, blindY;
+    private int blindStage, blindN, blindBad, blindStall, blindNullRoots, blindOffUntil, blindFailTotal, blindTaps;
+    private long blindSig0, blindStageAt;
+
+    private boolean blindActive() {
+        return prefs != null && prefs.ultra() && prefs.ultraSpeed() == 0 && prefs.ultraBlind() && !blindDisabled
+                && blindHave && mode == Prefs.MODE_SHORTS && !vPending && !vRestoring && ultraReady()
+                && sessionUltra >= 3 && sessionSwipes >= blindOffUntil
+                && prefs.taskLike() && !prefs.taskFollow() && !prefs.taskComment()
+                && (phase == PH_LIKE || phase == PH_SWIPE);
+    }
+
+    /** Rend la main a la boucle complete (qui relit l'ecran) ; cool = nombre de videos avant de reessayer l'eclair. */
+    private long blindDefer(int cool) {
+        blindWasActive = false;
+        blindOffUntil = sessionSwipes + cool;
+        planned = false;
+        tasksMask = 0;
+        ultraTapped = false;
+        ultraKey = 0L;
+        return -1L;
+    }
+
+    private long blindStep(String target) {
+        if (!blindWasActive) {
+            blindWasActive = true;
+            blindN = BLIND_CHECK_EVERY;                      // premier controle avant de commencer
+            blindStall = 0;
+            blindNullRoots = 0;
+            blindSig0 = 0L;
+            blindStage = phase == PH_SWIPE ? 1 : 2;          // video deja traitee -> on defile d'abord
+            log("Max éclair : ❤ → défilement sans relire l'écran, contrôle toutes les " + BLIND_CHECK_EVERY + " vidéos");
+        }
+        int max = prefs.maxLikes();
+        if (max > 0 && sessionLikes >= max) {
+            stopInternal(Lang.en ? "limit of " + max + " likes reached" : "limite de " + max + " j'aime atteinte");
+            return 1000;
+        }
+        switch (blindStage) {
+            case 0: return blindTap(target);
+            case 1: return blindSwipe();
+            case 2: return blindCheck(target);
+            case 3: return blindAfterTap();
+            default: return blindProbeWait();
+        }
+    }
+
+    private long blindTap(String target) {
+        AccessibilityNodeInfo r = getRootInActiveWindow();     // simple controle du premier plan (pas de lecture de l'arbre)
+        String pkg = "";
+        if (r != null) {
+            CharSequence c = r.getPackageName();
+            pkg = c == null ? "" : c.toString();
+            safeRecycle(r);
+        }
+        if (!target.equals(pkg)) return blindDefer(0);
+        boolean ok = blindLong ? tapLong(blindX, blindY) : tap(blindX, blindY);
+        if (!ok) return 150;
+        blindTaps++;
+        blindN++;
+        sessionLikes++; hudNoteLike();
+        sessionUltra++;
+        prefs.addLikes(1);
+        hudNoteVideo();
+        blindStageAt = SystemClock.uptimeMillis();
+        blindStage = blindVerify ? 3 : 1;
+        blindVerify = false;
+        setStatus(Lang.t("Max éclair : ", "Max flash: ") + sessionUltra + Lang.t(" vidéos", " videos"));
+        return 15;
+    }
+
+    private long blindSwipe() {
+        int before = sessionSwipes;
+        fastSwipe = true;
+        long d;
+        try {
+            d = stepSwipe();                                   // defilement + compteurs + pauses voulues
+        } finally {
+            fastSwipe = false;
+        }
+        if (sessionSwipes == before) return d;                 // geste refuse : on reessaie
+        blindStage = blindN >= BLIND_CHECK_EVERY ? 2 : 0;
+        return Math.max(d, BLIND_SETTLE_MS + rnd.nextInt(40));
+    }
+
+    /** Controle complet (une lecture d'ecran toutes les 8 videos). */
+    private long blindCheck(String target) {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) {
+            if (++blindNullRoots > 4) return blindDefer(3);
+            return 200;
+        }
+        blindNullRoots = 0;
+        Screen scr = null;
+        Targets t = null;
+        try {
+            CharSequence pc = root.getPackageName();
+            if (!target.equals(pc == null ? "" : pc.toString())) return blindDefer(0);
+            scr = scan(root);
+            curScreen = scr;
+            long hr = handleInterrupts(scr);
+            if (hr > 0) return hr;
+            t = findTargets(root);
+            int kind = classifyScreen(scr, t.node != null);
+            if (kind != TextRules.KIND_VIDEO) return blindDefer(2);       // publicite / ecran sans video : la boucle complete s'en occupe
+            long sg = signatureOf(scr);
+            if (sg != 0L && sg == blindSig0) {
+                blindStall++;
+                log("Max éclair : la vidéo n'a pas changé depuis le dernier contrôle (" + blindStall + "/2)");
+                if (blindStall >= 2) return blindDefer(15);
+                blindStage = 1;
+                return 100;
+            }
+            blindStall = 0;
+            blindSig0 = sg;
+            if (t.node != null) {                                          // position reelle du coeur
+                blindX = t.node.bounds.centerX();
+                blindY = t.node.bounds.centerY();
+            }
+            blindN = 0;
+            blindVerify = !(t.node != null && t.node.checked);             // coeur deja orange : cet appui ne prouve rien
+            blindStage = 0;
+            return 10;
+        } finally {
+            curScreen = null;
+            if (t != null) releaseTargets(t);
+            if (scr != null) releaseScreen(scr);
+            safeRecycle(root);
+        }
+    }
+
+    /** Apres l'appui de controle : le coeur est-il devenu orange ? */
+    private long blindAfterTap() {
+        long wait = 260L - (SystemClock.uptimeMillis() - blindStageAt);
+        if (wait > 0) return wait;
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) {
+            blindStage = 1;
+            return 20;
+        }
+        Targets t = null;
+        try {
+            t = findTargets(root);
+            if (t.node != null && t.node.checkable) {
+                blindJudge(t.node.checked ? 1 : 0);
+                blindStage = 1;
+                return 10;
+            }
+            if (canProbe()) {
+                long w = SHOT_GAP - (SystemClock.uptimeMillis() - lastShotAt);
+                if (w > 0) return w + 10;
+                if (launchProbe(Math.round(blindX), Math.round(blindY), 0L)) {
+                    blindStage = 4;
+                    return 60;
+                }
+            }
+            blindStage = 1;                                                // impossible a verifier : on continue
+            return 10;
+        } finally {
+            if (t != null) releaseTargets(t);
+            safeRecycle(root);
+        }
+    }
+
+    private long blindProbeWait() {
+        if (probeState == 1) {
+            if (SystemClock.uptimeMillis() - probeStartedAt < 900) return 40;
+            probeToken++;
+            probeState = 0;
+            registerShotFailure("sans réponse (Max éclair)");
+        } else if (probeState == 2) {
+            float ratio = probeRatio;
+            probeState = 0;
+            if (ratio >= 0f) {
+                shotFails = 0;
+                blindJudge(TextRules.ultraSkipLiked(ratio, likedThreshold()) ? 1 : 0);
+            }
+        }
+        blindStage = 1;
+        return 10;
+    }
+
+    /** liked : 1 = le coeur est orange apres l'appui (ca marche), 0 = il ne l'est pas. */
+    private void blindJudge(int liked) {
+        if (liked == 1) {
+            blindBad = 0;
+            return;
+        }
+        blindBad++;
+        log("Max éclair : le cœur n'est pas orange après l'appui (" + blindBad + "/2)");
+        if (blindBad >= 2) {
+            blindBad = 0;
+            blindFailTotal++;
+            if (blindFailTotal >= 3) {
+                blindDisabled = true;
+                log("Max éclair désactivé : les appuis sans lecture n'agissent pas sur ce téléphone, Max classique utilisé");
+            } else {
+                blindOffUntil = sessionSwipes + 30;
+                log("Max éclair en pause pour 30 vidéos (méthode complète d'abord)");
+            }
+            blindWasActive = false;
+            planned = false;
+            tasksMask = 0;
+            ultraTapped = false;
+        }
     }
 
     /** Ultra : le coeur est deja orange, on ne touche pas (un appui retirerait le j'aime) et on defile. */
@@ -3914,8 +4149,11 @@ public class AfreeBotService extends AccessibilityService {
         float r = rnd.nextFloat() * 0.10f;
         float yr = rnd.nextFloat() * 0.06f;
         // depart du balayage : jamais sur un avatar / bouton (sinon le profil s'ouvre au lieu de defiler)
-        float[] st = safeStart(new float[]{0.72f + r, 0.62f, 0.52f, 0.42f, 0.32f, 0.82f},
-                new float[]{0.74f + yr, 0.70f, 0.78f, 0.66f});
+        // Max eclair : depart fixe au milieu de la video (pas de lecture de l'arbre) ; sinon on evite avatars / boutons
+        float[] st = fastSwipe
+                ? new float[]{w * (0.50f + r), h * (0.72f + yr)}
+                : safeStart(new float[]{0.72f + r, 0.62f, 0.52f, 0.42f, 0.32f, 0.82f},
+                        new float[]{0.74f + yr, 0.70f, 0.78f, 0.66f});
         float x0 = st[0];
         float x1 = x0 + w * (rnd.nextFloat() * 0.06f - 0.03f);
         float y0 = st[1];
@@ -4269,6 +4507,7 @@ public class AfreeBotService extends AccessibilityService {
                 m = "ULTRA " + (sp == 0 ? "Max" : sp == 1 ? Lang.t("Rapide", "Fast") : Lang.t("Sûr", "Safe"))
                         + (ultraReady() ? "" : "…");
             } else m = prefs.turbo() ? "TURBO" : "NORMAL";
+            if (!paused && blindWasActive) m = "MAX \u00C9CLAIR";
             hudTitle.setText(m);
             long sessionMs = Math.max(5000L, Math.min(60000L, SystemClock.elapsedRealtime() - sessionStartMs));
             int perMin = Math.round(hudCount(hudLike, hudLikeN, now, 60000L) * 60000f / sessionMs);
@@ -4316,6 +4555,7 @@ public class AfreeBotService extends AccessibilityService {
             ultraSame = 0;
             probeState = 0;
             probeToken++;
+            blindWasActive = false;
             setStatus(Lang.t("Reprise…", "Resuming…"));
         }
         hudRefresh(true);

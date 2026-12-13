@@ -59,6 +59,12 @@ compteur lu, bouton actualiser…). Collez-le pour comprendre pourquoi un télé
 
 Positions par défaut : ❤ X 91,4 % · Y 46,9 % ; ↻ X 90,7 % · Y 8,0 % (mesurées sur un écran 1080×2400).
 
+## Nouveautés 1.10.4 : Max « éclair » (≈ 0,6 s par vidéo)
+
+- Max n'a plus à relire l'écran à chaque vidéo : ❤ → défilement → ❤ … (départ du défilement fixe, aucun parcours de l'arbre d'accessibilité).
+- Contrôle toutes les 8 vidéos : AFree au premier plan, écran = vidéo, la vidéo a bien changé, position réelle du cœur, et le cœur devient bien orange après l'appui. Tout doute (publicité, écran bloqué, appui sans effet) → retour à la méthode complète, puis nouvel essai.
+- Case « Max éclair » décochable (décoché = ancien Max). Rapide et Sûr sont inchangés.
+
 ## Nouveautés 1.10.3 : le j'aime sur CHAQUE vidéo prime
 
 - L'option « lire le cœur » (Ultra Rapide / Sûr) est **décochée par défaut** : le bot appuie sur ❤ à chaque vidéo, sans jamais en sauter une. Un appui sur une vidéo déjà aimée retire le cœur, mais AFree a déjà compté le j'aime (une seule fois par vidéo), donc rien n'est perdu.

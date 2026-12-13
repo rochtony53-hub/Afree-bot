@@ -91,6 +91,7 @@ public class MainActivity extends Activity {
     private CheckBox cbUltra;
     private CheckBox cbUltraCheck;
     private CheckBox cbUltraLook;
+    private CheckBox cbUltraBlind;
     private CheckBox cbHud;
     private boolean syncingUi;
     private RadioGroup rgUltraSpeed;
@@ -161,6 +162,10 @@ public class MainActivity extends Activity {
             cbUltraCheck.setEnabled(on);
             cbUltraCheck.setAlpha(a);
         }
+        if (cbUltraBlind != null) {
+            cbUltraBlind.setEnabled(on);
+            cbUltraBlind.setAlpha(a);
+        }
         if (cbUltraLook != null) {
             cbUltraLook.setEnabled(on);
             cbUltraLook.setAlpha(a);
@@ -175,6 +180,7 @@ public class MainActivity extends Activity {
             cbUltra.setChecked(prefs.ultra());
             cbUltraCheck.setChecked(prefs.ultraCheck());
             cbUltraLook.setChecked(prefs.ultraLook());
+            cbUltraBlind.setChecked(prefs.ultraBlind());
             cbHud.setChecked(prefs.hud());
             rbUltra[prefs.ultraSpeed()].setChecked(true);
         } finally {
@@ -557,6 +563,16 @@ public class MainActivity extends Activity {
                 new int[]{c(R.color.pink), c(R.color.muted)}));
         cbUltraCheck.setChecked(prefs.ultraCheck());
         settings.addView(cbUltraCheck, new LinearLayout.LayoutParams(MATCH, WRAP));
+        cbUltraBlind = new CheckBox(this);
+        cbUltraBlind.setText(t("Max « éclair » : ❤ → défilement → ❤ sans relire l'écran à chaque vidéo (≈ 0,6 s par vidéo). Contrôle de l'écran toutes les 8 vidéos. Décoché = Max classique, plus lent",
+                "Max \"flash\": ❤ → scroll → ❤ without rereading the screen each video (≈ 0.6 s per video). The screen is checked every 8 videos. Unchecked = classic Max, slower"));
+        cbUltraBlind.setTextColor(c(R.color.text));
+        cbUltraBlind.setTextSize(13);
+        cbUltraBlind.setButtonTintList(new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{c(R.color.pink), c(R.color.muted)}));
+        cbUltraBlind.setChecked(prefs.ultraBlind());
+        settings.addView(cbUltraBlind, new LinearLayout.LayoutParams(MATCH, WRAP));
         cbUltraLook = new CheckBox(this);
         cbUltraLook.setText(t("OPTION (déconseillé) : Ultra Rapide / Sûr lit le cœur et saute les vidéos déjà aimées. Si la lecture se trompe, une vidéo peut rester sans j'aime. Décoché = j'aime sur CHAQUE vidéo (AFree compte le j'aime une seule fois, même retiré)",
                 "Ultra Fast / Safe: read the heart so an existing like is never removed (an already liked video is just scrolled). Max stays blind, the fastest"));
@@ -588,6 +604,11 @@ public class MainActivity extends Activity {
         cbUltraCheck.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
             @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
                 if (!syncingUi) prefs.setUltraCheck(on);
+            }
+        });
+        cbUltraBlind.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                if (!syncingUi) prefs.setUltraBlind(on);
             }
         });
         cbUltraLook.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
@@ -1732,6 +1753,7 @@ public class MainActivity extends Activity {
         prefs.setUltra(cbUltra.isChecked());
         prefs.setUltraCheck(cbUltraCheck.isChecked());
         prefs.setUltraLook(cbUltraLook.isChecked());
+        prefs.setUltraBlind(cbUltraBlind.isChecked());
         prefs.setHud(cbHud.isChecked());
         for (int i = 0; i < 3; i++) if (rbUltra[i].isChecked()) prefs.setUltraSpeed(i);
         prefs.saveTasks(cbTaskLike.isChecked(), cbTaskFollow.isChecked(), cbTaskComment.isChecked(),
@@ -1764,6 +1786,7 @@ public class MainActivity extends Activity {
         cbUltra.setChecked(Prefs.DEF_ULTRA);
         cbUltraCheck.setChecked(Prefs.DEF_ULTRA_CHECK);
         cbUltraLook.setChecked(Prefs.DEF_ULTRA_LOOK);
+        cbUltraBlind.setChecked(Prefs.DEF_ULTRA_BLIND);
         cbHud.setChecked(Prefs.DEF_HUD);
         rbUltra[Prefs.DEF_ULTRA_SPEED].setChecked(true);
         cbTaskLike.setChecked(true);
