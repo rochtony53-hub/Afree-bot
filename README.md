@@ -59,6 +59,11 @@ compteur lu, bouton actualiser…). Collez-le pour comprendre pourquoi un télé
 
 Positions par défaut : ❤ X 91,4 % · Y 46,9 % ; ↻ X 90,7 % · Y 8,0 % (mesurées sur un écran 1080×2400).
 
+## Nouveautés 1.10.3 : le j'aime sur CHAQUE vidéo prime
+
+- L'option « lire le cœur » (Ultra Rapide / Sûr) est **décochée par défaut** : le bot appuie sur ❤ à chaque vidéo, sans jamais en sauter une. Un appui sur une vidéo déjà aimée retire le cœur, mais AFree a déjà compté le j'aime (une seule fois par vidéo), donc rien n'est perdu.
+- L'ancien réglage de la 1.10.2 est ignoré (nouvelle clé) : même si la case était cochée, elle repart décochée.
+
 ## Nouveautés 1.10.2 : HUD en une seule carte, Ultra sans retirer de j'aime, suivi patient
 
 - **HUD** : une seule carte compacte à gauche (hors de la zone de défilement et du cœur) : mode + vitesse, ❤ total et j'aime/min, secondes par vidéo (moyenne des dernières vidéos), mini-graphique de la dernière minute, état en cours, puis 3 boutons à icônes vectorielles (pause/lecture, vitesse MAX/RAP/SÛR/OFF, ■ menu). Déplaçable en glissant la carte. HUD décoché = seul le petit bouton ■ comme avant.
