@@ -59,6 +59,17 @@ compteur lu, bouton actualiser…). Collez-le pour comprendre pourquoi un télé
 
 Positions par défaut : ❤ X 91,4 % · Y 46,9 % ; ↻ X 90,7 % · Y 8,0 % (mesurées sur un écran 1080×2400).
 
+## Nouveautés 1.10.7 : repli quand les gestes sont refusés (Honor 8X)
+
+- Si le système refuse ou annule les gestes (appui / défilement) 2 fois de suite, le bot bascule sur les **actions d'accessibilité** : clic du bouton ❤ (ou de la 1re icône de la colonne) et défilement de la liste verticale des Shorts, sans aucun geste. Il retente un vrai geste toutes les 15 vidéos.
+- Le journal note les refus : « Geste refusé par le système (n) : appareil, Android ».
+
+## Nouveautés 1.10.6 : Max éclair utilise la méthode d'appui apprise
+
+- Max éclair n'appuie plus « à l'aveugle » par coordonnées : il utilise la méthode apprise sur le téléphone (clic du bouton ❤ retrouvé juste avant l'appui, ou appui à l'écran si c'est celle-là qui marche), sans lire tout l'écran ni attendre de stabilité. Fonctionne ainsi sur tous les téléphones (y compris Android < 11 sans capture d'écran).
+- Un seul contrôle raté (cœur pas orange après l'appui) → retour à la méthode complète pendant 12 vidéos ; 3 échecs → éclair désactivé.
+- Le journal indique maintenant au démarrage : version, appareil, Android, taille d'écran.
+
 ## Nouveautés 1.10.5 : j'aime vérifié (Rapide / Sûr) + HUD doré
 
 - **Rapide / Sûr** : avant d'appuyer, le cœur est contrôlé ; la vidéo n'est sautée que si deux lectures de suite le voient déjà orange (ou si le bouton indique « aimé »). Après l'appui, on vérifie que le cœur est devenu orange ; sinon nouvel appui (2 au plus). Jamais de 2ᵉ appui sur une vidéo qui a déjà son j'aime ; si le défilement est en retard, on attend que la vidéo change. Case « contrôler le cœur » activée par défaut (nouvelle clé : l'ancien réglage est ignoré). Max reste aveugle / éclair.

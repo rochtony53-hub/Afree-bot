@@ -484,6 +484,12 @@ public class AfreeBotService extends AccessibilityService {
         sessionStartMs = SystemClock.elapsedRealtime();
         showOverlay();
         status = Lang.t("Démarrage…", "Starting…");
+        String ver = "?";
+        try { ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Throwable ignored) { }
+        int[] dsc = screen();
+        log("AfreeBot " + ver + " · " + Build.MANUFACTURER + " " + Build.MODEL + " · Android " + Build.VERSION.RELEASE
+                + " (API " + Build.VERSION.SDK_INT + ") · écran " + dsc[0] + "x" + dsc[1]
+                + " · capture écran " + (Build.VERSION.SDK_INT >= 30 ? "oui" : "non"));
         log("Tâche activée (cible : " + prefs.targetPackage() + ")");
         handler.removeCallbacks(tick);
         handler.postDelayed(tick, 800);
@@ -552,6 +558,7 @@ public class AfreeBotService extends AccessibilityService {
             if (now - gestureStartedAt > 4000) {
                 gestureBusy = false;
                 gestureFails++;
+                gestureRefuseStreak++;
                 log("Geste sans réponse");
             } else {
                 return ultraOn() ? 15 : 250;
@@ -1207,6 +1214,10 @@ public class AfreeBotService extends AccessibilityService {
         int strat = learner.choose(applicability(t));
         StringBuilder how = new StringBuilder();
         boolean ok = doStrategy(strat, t, how);
+        if (!ok) {                                                   // geste refuse : clic d'accessibilite sur le bouton, sans geste
+            ok = clickNoGesture(t.node != null ? t.node : t.struct);
+            if (ok) how.append("-> clic d'accessibilité ");
+        }
         releaseTargets(t);
         if (!ok) {                                                   // methode inutilisable ici : appui direct sur le coeur
             how.append("-> appui direct ");
@@ -1351,10 +1362,13 @@ public class AfreeBotService extends AccessibilityService {
     // =====================================================================
 
     private static final int BLIND_CHECK_EVERY = 8;
-    private static final long BLIND_SETTLE_MS = 250;     // attente apres le defilement avant d'appuyer (l'animation se termine)
+    private static final long BLIND_SETTLE_MS = 300;     // attente apres le defilement avant d'appuyer (l'animation se termine)
     private boolean fastSwipe;
+    private int gestureRefuseStreak;      // gestes refuses / annules / sans reponse d'affilee : on bascule sur les actions d'accessibilite
+    private int fallbackSwipes;
     private boolean blindHave, blindLong, blindWasActive, blindVerify, blindDisabled;
     private float blindX, blindY;
+    private int blindNoBtn;
     private int blindStage, blindN, blindBad, blindStall, blindNullRoots, blindOffUntil, blindFailTotal, blindTaps;
     private long blindSig0, blindStageAt;
 
@@ -1402,15 +1416,52 @@ public class AfreeBotService extends AccessibilityService {
     }
 
     private long blindTap(String target) {
-        AccessibilityNodeInfo r = getRootInActiveWindow();     // simple controle du premier plan (pas de lecture de l'arbre)
+        AccessibilityNodeInfo r = getRootInActiveWindow();     // controle du premier plan (pas de lecture complete de l'ecran)
         String pkg = "";
         if (r != null) {
             CharSequence c = r.getPackageName();
             pkg = c == null ? "" : c.toString();
+        }
+        if (r == null || !target.equals(pkg)) {
+            safeRecycle(r);
+            return blindDefer(0);
+        }
+        boolean ok;
+        Targets t = null;
+        StringBuilder how = new StringBuilder();
+        try {
+            // On utilise la methode d'appui APPRISE sur ce telephone : appui a l'ecran (CALIB / appui long) sans lire l'arbre ;
+            // sinon (clic du bouton, appui sur le bouton...) on retrouve le bouton ❤ de CETTE video juste avant d'appuyer.
+            int ls = learner.locked();
+            if (ls == LikeLearner.CALIB || ls == LikeLearner.COORD_LONG) {
+                t = new Targets();
+                t.sc = screen();
+                ok = doStrategy(ls, t, how);
+                t = null;
+            } else {
+                t = findTargets(r);
+                if (t.node == null && t.struct == null && !prefs.hasLikeCalibration()) {
+                    if (++blindNoBtn >= 3) {
+                        blindNoBtn = 0;
+                        return blindDefer(2);                   // bouton introuvable : la boucle complete s'en occupe
+                    }
+                    return 120;
+                }
+                blindNoBtn = 0;
+                int strat = learner.choose(applicability(t));
+                ok = doStrategy(strat, t, how);
+                if (!ok) ok = clickNoGesture(t.node != null ? t.node : t.struct);
+            }
+            if (!ok) {                                           // methode inutilisable : appui direct sur le dernier coeur connu
+                Path p = new Path();
+                p.moveTo(blindX, blindY);
+                lastTapAt = SystemClock.uptimeMillis();
+                ok = gesture(p, TextRules.ULTRA_TAP_MS + 20);
+            }
+        } finally {
+            if (t != null) releaseTargets(t);
             safeRecycle(r);
         }
-        if (!target.equals(pkg)) return blindDefer(0);
-        boolean ok = blindLong ? tapLong(blindX, blindY) : tap(blindX, blindY);
         if (!ok) return 150;
         blindTaps++;
         blindN++;
@@ -1539,26 +1590,22 @@ public class AfreeBotService extends AccessibilityService {
     /** liked : 1 = le coeur est orange apres l'appui (ca marche), 0 = il ne l'est pas. */
     private void blindJudge(int liked) {
         if (liked == 1) {
-            blindBad = 0;
+            blindFailTotal = 0;
             return;
         }
-        blindBad++;
-        log("Max éclair : le cœur n'est pas orange après l'appui (" + blindBad + "/2)");
-        if (blindBad >= 2) {
-            blindBad = 0;
-            blindFailTotal++;
-            if (blindFailTotal >= 3) {
-                blindDisabled = true;
-                log("Max éclair désactivé : les appuis sans lecture n'agissent pas sur ce téléphone, Max classique utilisé");
-            } else {
-                blindOffUntil = sessionSwipes + 30;
-                log("Max éclair en pause pour 30 vidéos (méthode complète d'abord)");
-            }
-            blindWasActive = false;
-            planned = false;
-            tasksMask = 0;
-            ultraTapped = false;
+        blindFailTotal++;
+        log("Max éclair : le cœur n'est pas orange après l'appui (" + blindFailTotal + "/3)");
+        if (blindFailTotal >= 3) {
+            blindDisabled = true;
+            log("Max éclair désactivé : l'appui sans lecture n'agit pas ici, Max classique utilisé");
+        } else {
+            blindOffUntil = sessionSwipes + 12;
+            log("Max éclair en pause pour 12 vidéos (méthode complète d'abord)");
         }
+        blindWasActive = false;
+        planned = false;
+        tasksMask = 0;
+        ultraTapped = false;
     }
 
     /** Ultra : le coeur est deja orange, on ne touche pas (un appui retirerait le j'aime) et on defile. */
@@ -1819,6 +1866,10 @@ public class AfreeBotService extends AccessibilityService {
                 if (t.node != null) {
                     how.append(t.node.info);
                     return click(t.node);
+                }
+                if (t.struct != null && gestureRefuseStreak >= 2) {      // gestes refuses : clic de la 1re icone de la colonne
+                    how.append(t.struct.info);
+                    return clickNoGesture(t.struct);
                 }
                 if (prefs.coordFallback()) {
                     float x = w * prefs.likeXPermille() / 1000f;
@@ -4243,6 +4294,57 @@ public class AfreeBotService extends AccessibilityService {
         return ok;
     }
 
+    /** Repli : fait defiler la liste verticale (ViewPager des Shorts) par l'action d'accessibilite, sans geste. */
+    private boolean scrollByAction() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+        try {
+            return scrollNode(root, 0, screen());
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            safeRecycle(root);
+        }
+    }
+
+    private boolean scrollNode(AccessibilityNodeInfo n, int depth, int[] sc) {
+        if (n == null || depth > 16) return false;
+        if (n.isScrollable()) {
+            Rect b = new Rect();
+            n.getBoundsInScreen(b);
+            AccessibilityNodeInfo.CollectionInfo ci = n.getCollectionInfo();
+            boolean vertical = ci != null && ci.getColumnCount() <= 1 && ci.getRowCount() != 1;   // jamais le pager horizontal des onglets
+            if (vertical && (long) b.width() * b.height() >= (long) sc[0] * sc[1] / 4
+                    && n.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
+                return true;
+            }
+        }
+        int cnt = n.getChildCount();
+        for (int i = 0; i < cnt; i++) {
+            AccessibilityNodeInfo c = n.getChild(i);
+            if (c == null) continue;
+            try {
+                if (scrollNode(c, depth + 1, sc)) return true;
+            } finally {
+                safeRecycle(c);
+            }
+        }
+        return false;
+    }
+
+    /** Clic d'accessibilite sur le bouton, sans aucun geste. */
+    private boolean clickNoGesture(Found f) {
+        if (f == null || f.clickable == null) return false;
+        lastTapAt = SystemClock.uptimeMillis();
+        try {
+            boolean ok = f.clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            if (ok) gestureFails = 0;
+            return ok;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private boolean tap(float x, float y) {
         lastTapAt = SystemClock.uptimeMillis();
         Path p = new Path();
@@ -4260,6 +4362,13 @@ public class AfreeBotService extends AccessibilityService {
     }
 
     private boolean swipeUp() {
+        if (gestureRefuseStreak >= 2 && (++fallbackSwipes % 15) != 0) {      // gestes inutilisables : defilement par action d'accessibilite
+            if (scrollByAction()) {
+                gestureFails = 0;
+                log("Défilement par action d'accessibilité (les gestes sont refusés sur ce téléphone)");
+                return true;
+            }
+        }
         int[] sc = screen();
         float w = sc[0];
         float h = sc[1];
@@ -4298,10 +4407,12 @@ public class AfreeBotService extends AccessibilityService {
                 @Override public void onCompleted(GestureDescription d) {
                     gestureBusy = false;
                     gestureFails = 0;
+                    gestureRefuseStreak = 0;
                 }
                 @Override public void onCancelled(GestureDescription d) {
                     gestureBusy = false;
                     gestureFails++;
+                    gestureRefuseStreak++;
                     log("Geste annulé par le système");
                 }
             }, handler);
@@ -4312,6 +4423,11 @@ public class AfreeBotService extends AccessibilityService {
         if (!accepted) {
             gestureBusy = false;
             gestureFails++;
+            gestureRefuseStreak++;
+            if (gestureRefuseStreak <= 3) {
+                log("Geste refusé par le système (" + gestureRefuseStreak + ") : " + Build.MANUFACTURER + " " + Build.MODEL
+                        + " Android " + Build.VERSION.RELEASE + ". Les actions d'accessibilité prennent le relais si ça continue.");
+            }
         }
         return accepted;
     }
