@@ -6,6 +6,8 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
@@ -25,6 +27,7 @@ import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -147,6 +150,7 @@ public class AfreeBotService extends AccessibilityService {
     private int itemReads;
     private int itemTicks, itemStage, itemTaps, itemClickTick, itemOpenTries, itemArea;
     private boolean itemClicked, itemNoProbe;
+    private long itemSeenAt;             // chaine : depuis quand « Following » est affiche (0 = pas encore)
     private int postErrors;             // erreurs "Unable to post comment" pour ce commentaire
     private long settleUntil;            // envoi : delai d'attente avant de compter le commentaire
     private int followStage;             // suivre : 0 chercher le bouton, 1 lire sa couleur
@@ -165,10 +169,15 @@ public class AfreeBotService extends AccessibilityService {
     private int ultraReswipes;           // Ultra : defilements refaits parce que la video n'a pas change
     // HUD
     private boolean paused;
-    private View hudText;
-    private WindowManager.LayoutParams hudLp;
-    private TextView hudPauseBtn, hudSpeedBtn;
+    private ImageView hudPauseBtn;
+    private TextView hudSpeedBtn, hudTitle, hudStats, hudRate, hudAction;
+    private HudBars hudBars;
     private long hudAt;
+    private final long[] hudVid = new long[256];    // instants des videos traitees (statistiques du HUD)
+    private int hudVidN;
+    private final long[] hudLike = new long[256];   // instants des j'aime donnes
+    private int hudLikeN;
+    static volatile int sessionUltraLiked;          // Ultra : videos deja aimees, non retouchees
     static volatile int sessionUltraNoVideo;   // Ultra : ecrans sans video reconnue (non touches : publicite, chargement)               // Ultra : gestes refuses de suite sur la video courante
     static volatile int sessionTurbo;    // j'aime envoyes en Turbo (non reverifies) pendant la session
     private int probeConfirm;            // relectures de la couleur du coeur sur une video deja vue
@@ -188,6 +197,7 @@ public class AfreeBotService extends AccessibilityService {
     private int noVideoRescans;          // ecran sans video reconnue : nouvelles lectures avant de defiler
     private boolean followNoProbe;       // suivre : capture indisponible pour ce profil
     private int followTaps;
+    private long followPressAt, followGrayAt;   // suivi : dernier appui / depuis quand le bouton est gris
     private int followArea;
     private int probeX, probeY, probeRetried;
     private long probeRetryAt;   // j'aime : relecture de la couleur du coeur
@@ -420,6 +430,9 @@ public class AfreeBotService extends AccessibilityService {
         ultraSteady = 0;
         ultraLastSig = 0L;
         ultraTapped = false;
+        hudVidN = 0;
+        hudLikeN = 0;
+        sessionUltraLiked = 0;
         ultraSame = 0;
         ultraReswipes = 0;
         paused = false;
@@ -1051,6 +1064,7 @@ public class AfreeBotService extends AccessibilityService {
 
     /** Fin du travail sur une video : actualiser si tout est deja fait depuis N videos, sinon suivante. */
     private long finishVideo() {
+        hudNoteVideo();
         if (outcome == 1) {
             consecSkipped = 0;
             refreshStreak = 0;
@@ -1116,6 +1130,45 @@ public class AfreeBotService extends AccessibilityService {
         }
         ultraSteady = 0;
         boolean repeat = sig != 0L && prefs.hasSeen(sig);            // sert seulement a decider d'actualiser le fil : on touche TOUJOURS
+        // Rapide / Sur : on LIT le coeur (capture rapide, sans bloquer) pour ne pas retirer un j'aime deja pose ; Max reste aveugle.
+        // Coeur illisible / ambigu / capture indisponible : on appuie quand meme (le j'aime reste prioritaire).
+        if (prefs.ultraLook() && prefs.ultraSpeed() != 0 && canProbe()) {
+            long nowL = SystemClock.uptimeMillis();
+            if (t.node != null && t.node.checked) {
+                releaseTargets(t);
+                return ultraAlreadyLiked(sig, -1f);
+            }
+            if (probeState == 2 && probeSig != sig) probeState = 0;             // resultat d'une autre video : on ignore
+            if (probeState == 1) {
+                releaseTargets(t);
+                if (nowL - probeStartedAt < 900) return 40;
+                probeToken++;
+                probeState = 0;
+                registerShotFailure("sans réponse (Ultra)");
+                return 30;
+            }
+            if (probeState == 2) {
+                float ratio = probeRatio;
+                probeState = 0;
+                if (ratio >= 0f) shotFails = 0;
+                if (TextRules.ultraSkipLiked(ratio, likedThreshold())) {
+                    releaseTargets(t);
+                    return ultraAlreadyLiked(sig, ratio);
+                }
+                // coeur vide, ambigu ou illisible -> appui ci-dessous
+            } else {
+                long wait = SHOT_GAP - (nowL - lastShotAt);
+                if (wait > 0) {
+                    releaseTargets(t);
+                    return wait + 10;
+                }
+                if (launchProbe(hp[0], hp[1], sig)) {
+                    releaseTargets(t);
+                    return 50;
+                }
+                // lecture impossible : appui direct
+            }
+        }
         int strat = learner.choose(applicability(t));
         StringBuilder how = new StringBuilder();
         boolean ok = doStrategy(strat, t, how);
@@ -1142,7 +1195,7 @@ public class AfreeBotService extends AccessibilityService {
         if (ok) {
             ultraLastSig = sig;
             ultraTapped = true;
-            sessionLikes++;
+            sessionLikes++; hudNoteLike();
             sessionUltra++;
             prefs.addLikes(1);
             if (sig != 0L) prefs.markSeen(sig);
@@ -1153,6 +1206,22 @@ public class AfreeBotService extends AccessibilityService {
             }
         }
         setStatus(Lang.t("Mode ULTRA : ", "ULTRA mode: ") + sessionUltra + Lang.t(" vidéos", " videos"));
+        return 30;
+    }
+
+    /** Ultra : le coeur est deja orange, on ne touche pas (un appui retirerait le j'aime) et on defile. */
+    private long ultraAlreadyLiked(long sig, float ratio) {
+        ultraKey = 0L;
+        tasksMask &= ~TextRules.T_LIKE;
+        ultraLastSig = sig;
+        ultraTapped = true;
+        sessionUltraLiked++;
+        if (sig != 0L) prefs.markSeen(sig);
+        if (outcome != 1) outcome = 2;
+        if (sessionUltraLiked <= 3 || sessionUltraLiked % 25 == 0) {
+            log("Ultra : cœur déjà orange" + (ratio >= 0f ? " (" + pct(ratio) + ")" : "") + " : on ne touche pas, on défile (n°" + sessionUltraLiked + ")");
+        }
+        setStatus(Lang.t("Ultra : déjà aimée, on défile", "Ultra: already liked, scrolling"));
         return 30;
     }
 
@@ -1513,7 +1582,7 @@ public class AfreeBotService extends AccessibilityService {
             if (prefs.turbo()) log("Turbo suspendu pour 10 j'aime (un appui sans effet)");
         }
         if (out == TextRules.OUT_LIKED) {
-            sessionLikes++;
+            sessionLikes++; hudNoteLike();
             prefs.addLikes(1);
             outcome = 1;
             refreshStreak = 0;
@@ -1555,7 +1624,7 @@ public class AfreeBotService extends AccessibilityService {
             // Aucune preuve (couleur / compteur / etat illisibles) : on NE l'ajoute PAS au compteur de j'aime
             // confirmes (il serait faux si l'appui n'a rien fait). Compteur separe "non verifies".
             sessionUnverified++;
-            sessionLikes++;                 // l'appui est parti sans erreur : compte comme j'aime (le detail reste visible)
+            sessionLikes++; hudNoteLike();                 // l'appui est parti sans erreur : compte comme j'aime (le detail reste visible)
             prefs.addLikes(1);
             outcome = 1;
             refreshStreak = 0;
@@ -1600,7 +1669,7 @@ public class AfreeBotService extends AccessibilityService {
         vStage = 0;
         turboStreak++;
         sessionTurbo++;
-        sessionLikes++;
+        sessionLikes++; hudNoteLike();
         prefs.addLikes(1);
         outcome = 1;
         refreshStreak = 0;
@@ -2290,6 +2359,8 @@ public class AfreeBotService extends AccessibilityService {
         followStage = 0;
         followNoProbe = false;
         followTaps = 0;
+        followPressAt = 0L;
+        followGrayAt = 0L;
         blobToken++;
         blobState = 0;
         backTries = 0;
@@ -2376,7 +2447,10 @@ public class AfreeBotService extends AccessibilityService {
     private long followLookup(AccessibilityNodeInfo root, Screen scr) {
         Found fb = find(root, followMatcher(scr.h));
         if (fb == null) {
-            if (followClicked) {            // le bouton a change de libelle apres l'appui : suivi fait
+            if (followClicked) {            // le bouton a change de libelle apres l'appui : on attend ~1,2 s avant de conclure
+                long nowF = SystemClock.uptimeMillis();
+                if (followGrayAt == 0L) followGrayAt = nowF;
+                if (nowF - followGrayAt < TextRules.FOLLOW_HOLD_MS) return 300;
                 log("Le bouton Suivre a changé après l'appui : suivi confirmé");
                 return followFinish(true, true);
             }
@@ -2394,10 +2468,12 @@ public class AfreeBotService extends AccessibilityService {
                 boolean ok = click(fb);
                 release(fb);
                 followClicked = true;
+                followPressAt = SystemClock.uptimeMillis();
                 log("Bouton Suivre touché sans vérification de couleur (" + (ok ? "ok" : "échec") + ")");
                 return 500;
             }
             release(fb);
+            if (SystemClock.uptimeMillis() - followPressAt < 3000L) return 300;   // on laisse le suivi se valider avant de quitter
             return followFinish(true, true);
         }
         long wait = shotWait();
@@ -2453,10 +2529,19 @@ public class AfreeBotService extends AccessibilityService {
             return followPress(root, "orange : appui");
         }
         if (!orange) {
+            long nowF = SystemClock.uptimeMillis();
+            if (followGrayAt == 0L) followGrayAt = nowF;
+            if (nowF - followGrayAt < TextRules.FOLLOW_HOLD_MS) return 300;       // on reste sur le profil : validation en cours
             log("Bouton Suivre devenu gris : suivi confirmé");
             return followFinish(true, true);
         }
-        if (followTaps < 2) return followPress(root, "toujours orange : nouvel appui");
+        followGrayAt = 0L;
+        int dec = TextRules.followDecision(1, SystemClock.uptimeMillis() - followPressAt, followTaps, 0L);
+        if (dec == TextRules.F_WAIT) {
+            setStatus(Lang.t("Suivi en cours de chargement… ", "Follow loading… ") + ((SystemClock.uptimeMillis() - followPressAt) / 1000) + " s");
+            return 400;                                                           // jamais de 2e appui pendant le chargement
+        }
+        if (dec == TextRules.F_RETAP) return followPress(root, "toujours orange après 7 s : nouvel appui");
         log("Le bouton Suivre reste orange : suivi non confirmé");
         return followFinish(false, false);
     }
@@ -2469,6 +2554,8 @@ public class AfreeBotService extends AccessibilityService {
         release(fb);
         followClicked = true;
         followTaps++;
+        followPressAt = SystemClock.uptimeMillis();
+        followGrayAt = 0L;
         log("Bouton Suivre " + why + " (" + (ok ? "ok" : "échec") + ")");
         return 500;
     }
@@ -2975,6 +3062,7 @@ public class AfreeBotService extends AccessibilityService {
         itemClickTick = 0;
         itemOpenTries = 0;
         itemClicked = false;
+        itemSeenAt = 0L;
         itemNoProbe = false;
         itemRatioBefore = -1f;
         itemReads = 0;
@@ -3009,6 +3097,7 @@ public class AfreeBotService extends AccessibilityService {
     }
 
     private long finishItem() {
+        hudNoteVideo();
         phase = PH_L_BACK;
         backTries = 0;
         return 120;
@@ -3169,7 +3258,7 @@ public class AfreeBotService extends AccessibilityService {
                     return finishItem();
                 }
             } else if (now == itemInfoBefore + 1) {
-                sessionLikes++;
+                sessionLikes++; hudNoteLike();
                 prefs.addLikes(1);
                 markVideoDone(true);
                 log("J'aime confirmé #" + sessionLikes + " : " + curName + " (compteur " + itemInfoBefore + " → " + now + ")");
@@ -3249,7 +3338,7 @@ public class AfreeBotService extends AccessibilityService {
         long infoNow = curScreen != null ? likesInfo(curScreen) : -1L;
         boolean infoUp = infoNow >= 0 && itemInfoBefore >= 0 && infoNow > itemInfoBefore;
         if (orange || ratio - itemRatioBefore >= 0.10f || (infoUp && ratio - itemRatioBefore >= 0.03f)) {
-            sessionLikes++;
+            sessionLikes++; hudNoteLike();
             prefs.addLikes(1);
             markVideoDone(true);
             log("J'aime confirmé #" + sessionLikes + " : " + curName + " (" + pct(itemRatioBefore) + " → " + pct(ratio) + ")");
@@ -3291,7 +3380,7 @@ public class AfreeBotService extends AccessibilityService {
             return giveUpItem();
         }
         if (btn == null) {
-            if (itemOpenTries == 0 && itemMs() > 4000 && !collectCands(scr).isEmpty()) {
+            if (!itemClicked && itemOpenTries == 0 && itemMs() > 4000 && !collectCands(scr).isEmpty()) {
                 itemOpenTries++;                 // la ligne ne s'est pas ouverte : on retouche
                 tap(curAx, curAy);
                 log("La chaîne ne s'ouvre pas : nouvel essai");
@@ -3320,19 +3409,32 @@ public class AfreeBotService extends AccessibilityService {
             log("Chaîne : Follow touché (" + (ok ? "ok" : "échec") + ")");
             return 450;
         }
+        // On RESTE sur la chaine jusqu'a ce que le suivi soit valide : « Following » doit s'afficher et y rester ~1,2 s.
+        // Pas de 2e appui avant 7 s (un appui pendant le chargement annulerait le suivi).
+        long nowC = SystemClock.uptimeMillis();
         if (st == 2) {
+            if (itemSeenAt == 0L) itemSeenAt = nowC;
+        } else {
+            itemSeenAt = 0L;
+        }
+        int dec = TextRules.followDecision(st, nowC - itemClickAt, itemTaps, itemSeenAt == 0L ? 0L : nowC - itemSeenAt);
+        if (dec == TextRules.F_CONFIRM) {
             sessionFollows++;
             prefs.addFollows(1);
             if (curKey != 0L) prefs.markFollowed(curKey);
             log("Suivi confirmé #" + sessionFollows + " : " + curName);
             return finishItem();
         }
-        if (SystemClock.uptimeMillis() - itemClickAt < 2200) return 250;
-        if (itemTaps < 2) {
+        if (dec == TextRules.F_WAIT) {
+            setStatus(st == 2 ? Lang.t("Suivi : validation en cours…", "Follow: validating…")
+                    : Lang.t("Suivi en cours de chargement… ", "Follow loading… ") + ((nowC - itemClickAt) / 1000) + " s");
+            return 250;
+        }
+        if (dec == TextRules.F_RETAP) {
             boolean ok = tap(bx, by);
             itemTaps++;
             itemClickAt = SystemClock.uptimeMillis();
-            log("Toujours « Follow » : nouvel appui (" + (ok ? "ok" : "échec") + ")");
+            log("Toujours « Follow » après 7 s : nouvel appui (" + (ok ? "ok" : "échec") + ")");
             return 600;
         }
         log("Suivi non confirmé : on passe");
@@ -3881,22 +3983,97 @@ public class AfreeBotService extends AccessibilityService {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
-    private TextView hudButton(String label, String desc, int stroke, int sizeDp) {
-        TextView tv = new TextView(this);
-        tv.setText(label);
-        tv.setTextColor(0xFFFFFFFF);
-        tv.setTextSize(11);
-        tv.setTypeface(null, android.graphics.Typeface.BOLD);
-        tv.setGravity(Gravity.CENTER);
-        tv.setContentDescription(desc);
+    // ------------------------------------------------------------------
+    //  HUD : UNE seule carte compacte (titre, statistiques, mini-graphique, action, 3 boutons vectoriels)
+    // ------------------------------------------------------------------
+
+    /** Mini-graphique : videos traitees (cyan) et j'aime (rose) par tranche de 5 s sur la derniere minute. */
+    private static final class HudBars extends View {
+        private final Paint pv = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pl = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int[] vids = new int[12];
+        private final int[] likes = new int[12];
+
+        HudBars(Context c) {
+            super(c);
+            pv.setColor(0xAA22D3EE);
+            pl.setColor(0xFFFF4D8D);
+        }
+
+        void set(int[] v, int[] l) {
+            System.arraycopy(v, 0, vids, 0, 12);
+            System.arraycopy(l, 0, likes, 0, 12);
+            invalidate();
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            int max = 1;
+            for (int i = 0; i < 12; i++) max = Math.max(max, vids[i]);
+            float slot = w / 12f;
+            float bw = slot * 0.62f;
+            for (int i = 0; i < 12; i++) {
+                float x = i * slot + (slot - bw) / 2f;
+                float hv = h * (vids[i] / (float) max);
+                float hl = h * (Math.min(likes[i], vids[i]) / (float) max);
+                if (vids[i] > 0) c.drawRect(x, h - Math.max(hv, 2f), x + bw, h, pv);
+                if (likes[i] > 0) c.drawRect(x, h - Math.max(hl, 2f), x + bw, h, pl);
+            }
+        }
+    }
+
+    private void hudNoteVideo() { hudVid[hudVidN++ & 255] = SystemClock.uptimeMillis(); }
+
+    private void hudNoteLike() { hudLike[hudLikeN++ & 255] = SystemClock.uptimeMillis(); }
+
+    private static int hudCount(long[] ring, int n, long now, long windowMs) {
+        int c = 0;
+        int m = Math.min(n, 256);
+        for (int i = 1; i <= m; i++) {
+            if (now - ring[(n - i) & 255] > windowMs) break;
+            c++;
+        }
+        return c;
+    }
+
+    private static void hudBuckets(long[] ring, int n, long now, int[] out) {
+        java.util.Arrays.fill(out, 0);
+        int m = Math.min(n, 256);
+        for (int i = 1; i <= m; i++) {
+            long age = now - ring[(n - i) & 255];
+            if (age >= 60000L) break;
+            int bk = 11 - (int) (age / 5000L);
+            if (bk >= 0 && bk < 12) out[bk]++;
+        }
+    }
+
+    private ImageView hudIcon(int res, int tint, int stroke, int sizePx) {
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(res);
+        iv.setColorFilter(tint);
+        iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        iv.setPadding(dp(6), dp(6), dp(6), dp(6));
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(0xE60B1220);
+        bg.setColor(0xE6101828);
         bg.setStroke(dp(2), stroke);
-        tv.setBackground(bg);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp));
-        lp.bottomMargin = dp(4);
-        tv.setLayoutParams(lp);
+        iv.setBackground(bg);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sizePx, sizePx);
+        lp.leftMargin = dp(1);
+        lp.rightMargin = dp(1);
+        iv.setLayoutParams(lp);
+        return iv;
+    }
+
+    private TextView hudLine(int sp, int color, boolean bold) {
+        TextView tv = new TextView(this);
+        tv.setTextSize(sp);
+        tv.setTextColor(color);
+        tv.setSingleLine(true);
+        tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        if (bold) tv.setTypeface(null, android.graphics.Typeface.BOLD);
         return tv;
     }
 
@@ -3905,48 +4082,104 @@ public class AfreeBotService extends AccessibilityService {
         try {
             final WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
             final boolean hud = prefs != null && prefs.hud();
-            TextView tv = new TextView(this);
-            tv.setText("\u25A0");
-            tv.setTextColor(0xFFFF4D8D);
-            tv.setShadowLayer(dp(6), 0, 0, 0xFFFF2BD6);
-            tv.setTextSize(hud ? 15 : 18);
-            tv.setGravity(Gravity.CENTER);
-            tv.setContentDescription(Lang.t("Menu AfreeBot (arrêt)", "AfreeBot menu (stop)"));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setShape(GradientDrawable.OVAL);
-            bg.setColor(0xE60B1220);
-            bg.setStroke(dp(2), 0xFFFF2BD6);
-            tv.setBackground(bg);
-
+            final int[] sc = screen();
             final View target;
             final WindowManager.LayoutParams lp;
+            View dragHandle;
             if (hud) {
-                // HUD « pro » compact : pause, vitesse, menu/arret. A gauche, hors des zones que le bot touche (coeur a droite, defilement au centre).
-                LinearLayout dock = new LinearLayout(this);
-                dock.setOrientation(LinearLayout.VERTICAL);
-                hudPauseBtn = hudButton("\u23F8", Lang.t("Pause / reprise", "Pause / resume"), 0xFF22D3EE, 40);
+                // Carte a gauche : largeur <= 29 % de l'ecran, donc hors de la zone de defilement (>= 32 %) et du coeur (a droite).
+                final int cardW = Math.min(dp(108), Math.round(sc[0] * 0.29f));
+                LinearLayout card = new LinearLayout(this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setPadding(dp(5), dp(4), dp(5), dp(4));
+                GradientDrawable cbg = new GradientDrawable();
+                cbg.setCornerRadius(dp(12));
+                cbg.setColor(0xE60B1220);
+                cbg.setStroke(dp(1), 0xCCFF2BD6);
+                card.setBackground(cbg);
+
+                hudTitle = hudLine(11, 0xFFFFFFFF, true);
+                hudStats = hudLine(10, 0xFFFF9DC0, false);
+                hudRate = hudLine(10, 0xFFB8C4E0, false);
+                hudBars = new HudBars(this);
+                hudAction = new TextView(this);
+                hudAction.setTextSize(9);
+                hudAction.setTextColor(0xFF9FB0D0);
+                hudAction.setMaxLines(2);
+                hudAction.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                card.addView(hudTitle);
+                card.addView(hudStats);
+                card.addView(hudRate);
+                LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(22));
+                bl.topMargin = dp(3);
+                bl.bottomMargin = dp(2);
+                card.addView(hudBars, bl);
+                card.addView(hudAction);
+
+                int btn = Math.max(dp(24), (cardW - dp(10) - dp(6)) / 3);
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER);
+                hudPauseBtn = hudIcon(R.drawable.ic_hud_pause, 0xFFFFFFFF, 0xFF22D3EE, btn);
+                hudPauseBtn.setContentDescription(Lang.t("Pause / reprise", "Pause / resume"));
                 hudPauseBtn.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) { togglePause(); }
                 });
-                hudSpeedBtn = hudButton("", Lang.t("Vitesse Ultra (Max / Rapide / Sûr / désactivé)", "Ultra speed (Max / Fast / Safe / off)"), 0xFF22D3EE, 40);
+                hudSpeedBtn = new TextView(this);
+                hudSpeedBtn.setTextSize(8);
+                hudSpeedBtn.setTypeface(null, android.graphics.Typeface.BOLD);
+                hudSpeedBtn.setTextColor(0xFFFFFFFF);
+                hudSpeedBtn.setGravity(Gravity.CENTER);
+                hudSpeedBtn.setPadding(0, dp(2), 0, 0);
+                hudSpeedBtn.setContentDescription(Lang.t("Vitesse Ultra (Max / Rapide / Sûr / désactivé)", "Ultra speed (Max / Fast / Safe / off)"));
+                GradientDrawable sbg = new GradientDrawable();
+                sbg.setShape(GradientDrawable.OVAL);
+                sbg.setColor(0xE6101828);
+                sbg.setStroke(dp(2), 0xFF22D3EE);
+                hudSpeedBtn.setBackground(sbg);
+                LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(btn, btn);
+                slp.leftMargin = dp(1);
+                slp.rightMargin = dp(1);
+                hudSpeedBtn.setLayoutParams(slp);
                 hudSpeedBtn.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) { cycleUltraSpeed(); }
                 });
-                tv.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
-                dock.addView(hudPauseBtn);
-                dock.addView(hudSpeedBtn);
-                dock.addView(tv);
-                target = dock;
+                ImageView menuBtn = hudIcon(R.drawable.ic_hud_stop, 0xFFFF4D8D, 0xFFFF2BD6, btn);
+                menuBtn.setContentDescription(Lang.t("Menu AfreeBot (modes, arrêt)", "AfreeBot menu (modes, stop)"));
+                menuBtn.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) { toggleMenu(); }
+                });
+                row.addView(hudPauseBtn);
+                row.addView(hudSpeedBtn);
+                row.addView(menuBtn);
+                card.addView(row);
+
+                target = card;
+                dragHandle = card;
                 lp = new WindowManager.LayoutParams(
-                        WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+                        cardW, WindowManager.LayoutParams.WRAP_CONTENT,
                         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                                 | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                                 | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
                         PixelFormat.TRANSLUCENT);
-                lp.y = Math.round(screen()[1] * 0.50f);
+                lp.x = dp(3);
+                lp.y = Math.round(sc[1] * 0.30f);
             } else {
+                TextView tv = new TextView(this);
+                tv.setText("■");
+                tv.setTextColor(0xFFFF4D8D);
+                tv.setShadowLayer(dp(6), 0, 0, 0xFFFF2BD6);
+                tv.setTextSize(18);
+                tv.setGravity(Gravity.CENTER);
+                tv.setContentDescription(Lang.t("Arrêter AfreeBot", "Stop AfreeBot"));
+                GradientDrawable bg = new GradientDrawable();
+                bg.setShape(GradientDrawable.OVAL);
+                bg.setColor(0xE60B1220);
+                bg.setStroke(dp(2), 0xFFFF2BD6);
+                tv.setBackground(bg);
                 target = tv;
+                dragHandle = tv;
                 lp = new WindowManager.LayoutParams(
                         dp(48), dp(48),
                         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -3954,13 +4187,14 @@ public class AfreeBotService extends AccessibilityService {
                                 | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                                 | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
                         PixelFormat.TRANSLUCENT);
-                lp.y = Math.round(screen()[1] * 0.62f);
+                lp.x = dp(6);
+                lp.y = Math.round(sc[1] * 0.62f);
             }
             lp.gravity = Gravity.TOP | Gravity.START;
-            lp.x = dp(6);
 
             final int slop = ViewConfiguration.get(this).getScaledTouchSlop();
-            tv.setOnTouchListener(new View.OnTouchListener() {
+            final boolean tapOpensMenu = !hud;
+            dragHandle.setOnTouchListener(new View.OnTouchListener() {
                 private float downX, downY;
                 private int startX, startY;
                 private boolean moved;
@@ -3982,16 +4216,11 @@ public class AfreeBotService extends AccessibilityService {
                                 lp.x = startX + Math.round(dx);
                                 lp.y = startY + Math.round(dy);
                                 try { wm.updateViewLayout(target, lp); } catch (Throwable ignored) { }
-                                if (hudText != null && hudLp != null) {
-                                    hudLp.x = lp.x + dp(46);
-                                    hudLp.y = lp.y + dp(4);
-                                    try { wm.updateViewLayout(hudText, hudLp); } catch (Throwable ignored) { }
-                                }
                             }
                             return true;
                         }
                         case MotionEvent.ACTION_UP:
-                            if (!moved) {
+                            if (!moved && tapOpensMenu) {
                                 handler.post(new Runnable() {
                                     @Override public void run() { toggleMenu(); }
                                 });
@@ -4006,59 +4235,28 @@ public class AfreeBotService extends AccessibilityService {
             overlay = target;
             overlayLp = lp;
             overlayHidden = false;
-            if (hud) showHudText(wm, lp);
+            if (hud) hudRefresh(true);
         } catch (Throwable t) {
             overlay = null;
+            hudTitle = null;
             log("Bouton flottant indisponible : " + t.getMessage());
-        }
-    }
-
-    /** Texte du HUD : 2 lignes courtes, fenetre qui laisse passer TOUTES les touches (elle ne gene jamais un geste du bot). */
-    private void showHudText(WindowManager wm, WindowManager.LayoutParams dockLp) {
-        if (hudText != null) return;
-        try {
-            TextView h = new TextView(this);
-            h.setTextSize(11);
-            h.setTextColor(0xFFE8F0FF);
-            h.setMaxLines(2);
-            h.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            h.setMaxWidth(Math.round(screen()[0] * 0.50f));
-            h.setPadding(dp(7), dp(3), dp(7), dp(3));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dp(8));
-            bg.setColor(0xB30B1220);
-            bg.setStroke(dp(1), 0x99FF2BD6);
-            h.setBackground(bg);
-            WindowManager.LayoutParams hl = new WindowManager.LayoutParams(
-                    WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-                    PixelFormat.TRANSLUCENT);
-            hl.gravity = Gravity.TOP | Gravity.START;
-            hl.x = dockLp.x + dp(46);
-            hl.y = dockLp.y + dp(4);
-            wm.addView(h, hl);
-            hudText = h;
-            hudLp = hl;
-            hudRefresh(true);
-        } catch (Throwable t) {
-            hudText = null;
-            hudLp = null;
-            log("HUD indisponible : " + t.getMessage());
         }
     }
 
     private String hudSpeedLabel() {
         if (!prefs.ultra()) return "OFF";
         int sp = prefs.ultraSpeed();
-        return sp == 0 ? "MAX" : sp == 1 ? "RAP" : "S\u00DBR";
+        return sp == 0 ? "MAX" : sp == 1 ? "RAP" : "SÛR";
     }
 
-    /** Met a jour le texte et les boutons du HUD (au plus ~6 fois par seconde). */
+    private static String oneDecimal(double v) {
+        String r = String.format(Locale.US, "%.1f", v);
+        return Lang.en ? r : r.replace('.', ',');
+    }
+
+    /** Met a jour le HUD (au plus ~6 fois par seconde). */
     private void hudRefresh(boolean force) {
-        if (hudText == null || prefs == null) return;
+        if (hudTitle == null || prefs == null) return;
         long now = SystemClock.uptimeMillis();
         if (!force && now - hudAt < 160) return;
         hudAt = now;
@@ -4068,14 +4266,40 @@ public class AfreeBotService extends AccessibilityService {
             else if (mode != Prefs.MODE_SHORTS) m = modeName(mode);
             else if (prefs.ultra()) {
                 int sp = prefs.ultraSpeed();
-                m = "ULTRA \u00B7 " + (sp == 0 ? "Max" : sp == 1 ? Lang.t("Rapide", "Fast") : Lang.t("Sûr", "Safe"))
-                        + (ultraReady() ? "" : Lang.t(" (apprentissage)", " (learning)"));
-            } else m = prefs.turbo() ? "TURBO" : Lang.t("NORMAL", "NORMAL");
+                m = "ULTRA " + (sp == 0 ? "Max" : sp == 1 ? Lang.t("Rapide", "Fast") : Lang.t("Sûr", "Safe"))
+                        + (ultraReady() ? "" : "…");
+            } else m = prefs.turbo() ? "TURBO" : "NORMAL";
+            hudTitle.setText(m);
+            long sessionMs = Math.max(5000L, Math.min(60000L, SystemClock.elapsedRealtime() - sessionStartMs));
+            int perMin = Math.round(hudCount(hudLike, hudLikeN, now, 60000L) * 60000f / sessionMs);
+            hudStats.setText("❤ " + sessionLikes + " · " + perMin + "/min");
+            String spv = "–";
+            int cnt = Math.min(hudVidN, 11);
+            if (cnt >= 3) {
+                long newest = hudVid[(hudVidN - 1) & 255];
+                long oldest = hudVid[(hudVidN - cnt) & 255];
+                if (now - newest < 20000L) spv = oneDecimal((newest - oldest) / 1000.0 / (cnt - 1));
+            }
+            hudRate.setText(spv + " s/vid" + (sessionUltraLiked > 0 ? " · " + Lang.t("déjà ", "had ") + sessionUltraLiked : ""));
             String st = status == null ? "" : status;
-            if (st.length() > 34) st = st.substring(0, 33) + "\u2026";
-            ((TextView) hudText).setText(m + " \u00B7 \u2764 " + sessionLikes + "\n" + st);
-            if (hudPauseBtn != null) hudPauseBtn.setText(paused ? "\u25B6" : "\u23F8");
-            if (hudSpeedBtn != null) hudSpeedBtn.setText(hudSpeedLabel());
+            if (st.length() > 44) st = st.substring(0, 43) + "…";
+            hudAction.setText(st);
+            int[] v = new int[12];
+            int[] l = new int[12];
+            hudBuckets(hudVid, hudVidN, now, v);
+            hudBuckets(hudLike, hudLikeN, now, l);
+            hudBars.set(v, l);
+            if (hudPauseBtn != null) hudPauseBtn.setImageResource(paused ? R.drawable.ic_hud_play : R.drawable.ic_hud_pause);
+            if (hudSpeedBtn != null) {
+                hudSpeedBtn.setText(hudSpeedLabel());
+                android.graphics.drawable.Drawable d = getDrawable(R.drawable.ic_hud_bolt);
+                if (d != null) {
+                    d = d.mutate();
+                    d.setBounds(0, 0, dp(11), dp(11));
+                    d.setTint(prefs.ultra() ? 0xFF22D3EE : 0xFF6B7A99);
+                    hudSpeedBtn.setCompoundDrawables(null, d, null, null);
+                }
+            }
         } catch (Throwable ignored) { }
     }
 
@@ -4090,6 +4314,8 @@ public class AfreeBotService extends AccessibilityService {
             tasksMask = 0;
             ultraKey = 0L;
             ultraSame = 0;
+            probeState = 0;
+            probeToken++;
             setStatus(Lang.t("Reprise…", "Resuming…"));
         }
         hudRefresh(true);
@@ -4107,6 +4333,8 @@ public class AfreeBotService extends AccessibilityService {
         }
         ultraKey = 0L;
         ultraSame = 0;
+        probeState = 0;
+        probeToken++;
         log("Vitesse (HUD) : " + hudSpeedLabel());
         hudRefresh(true);
     }
@@ -4159,7 +4387,7 @@ public class AfreeBotService extends AccessibilityService {
                     PixelFormat.TRANSLUCENT);
             lp.gravity = Gravity.TOP | Gravity.START;
             int[] sc = screen();
-            lp.x = (overlayLp != null ? overlayLp.x : 0) + dp(56);
+            lp.x = (overlayLp != null ? overlayLp.x : 0) + (overlay != null && overlay.getWidth() > 0 ? overlay.getWidth() + dp(6) : dp(56));
             lp.y = Math.max(dp(40), Math.min(sc[1] - dp(300), (overlayLp != null ? overlayLp.y : 0) - dp(60)));
             wm.addView(box, lp);
             menuView = box;
@@ -4200,7 +4428,6 @@ public class AfreeBotService extends AccessibilityService {
             o.setAlpha(0f);
             overlayLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
             wm.updateViewLayout(o, overlayLp);
-            if (hudText != null) hudText.setAlpha(0f);
             overlayHidden = true;
             log("Bouton flottant caché (il reparaît au prochain démarrage)");
         } catch (Throwable ignored) { }
@@ -4208,18 +4435,20 @@ public class AfreeBotService extends AccessibilityService {
 
     private void hideOverlay() {
         View o = overlay;
-        View h = hudText;
         overlay = null;
         overlayLp = null;
-        hudText = null;
-        hudLp = null;
+        hudTitle = null;
+        hudStats = null;
+        hudRate = null;
+        hudAction = null;
+        hudBars = null;
         hudPauseBtn = null;
         hudSpeedBtn = null;
         paused = false;
+        if (o == null) return;
         try {
             WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
-            if (h != null) wm.removeViewImmediate(h);
-            if (o != null) wm.removeViewImmediate(o);
+            wm.removeViewImmediate(o);
         } catch (Throwable ignored) { }
     }
 

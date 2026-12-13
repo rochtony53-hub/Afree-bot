@@ -356,6 +356,26 @@ final class TextRules {
         return reswipes < ULTRA_MAX_RESWIPES ? ULTRA_RESWIPE : ULTRA_GIVEUP;
     }
 
+    /** Ultra (Rapide / Sur) : le coeur est-il deja orange ? Illisible ou ambigu = on appuie quand meme (le j'aime reste prioritaire). */
+    static boolean ultraSkipLiked(float ratio, float threshold) {
+        return ratio >= 0f && ratio >= threshold;
+    }
+
+    // ---- Suivre : on reste sur la page jusqu'a ce que le suivi soit VALIDE ----
+    static final long FOLLOW_HOLD_MS = 1200;      // « Following » doit rester affiche ce temps-la avant de quitter
+    static final long FOLLOW_RETAP_MS = 7000;     // jamais de 2e appui avant (un appui pendant le chargement annulerait le suivi)
+    static final int F_WAIT = 0, F_CONFIRM = 1, F_RETAP = 2, F_GIVEUP = 3;
+
+    /**
+     * state : 1 = bouton encore « Follow » (ou orange), 2 = « Following » (ou gris). sinceClickMs = depuis le dernier appui,
+     * taps = appuis donnes, seenFollowingMs = depuis combien de temps « Following » est affiche (0 = pas encore).
+     */
+    static int followDecision(int state, long sinceClickMs, int taps, long seenFollowingMs) {
+        if (state == 2) return seenFollowingMs >= FOLLOW_HOLD_MS ? F_CONFIRM : F_WAIT;
+        if (sinceClickMs < FOLLOW_RETAP_MS) return F_WAIT;
+        return taps < 2 ? F_RETAP : F_GIVEUP;
+    }
+
     static int ultraSpeed(int v) { return v < 0 || v >= ULTRA_SPEEDS ? 1 : v; }
     static int ultraSettleMs(int speed) { return ULTRA_SETTLE[ultraSpeed(speed)]; }
 

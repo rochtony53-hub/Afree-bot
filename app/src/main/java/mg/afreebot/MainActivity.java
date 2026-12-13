@@ -90,6 +90,7 @@ public class MainActivity extends Activity {
     private CheckBox cbTurbo;
     private CheckBox cbUltra;
     private CheckBox cbUltraCheck;
+    private CheckBox cbUltraLook;
     private CheckBox cbHud;
     private boolean syncingUi;
     private RadioGroup rgUltraSpeed;
@@ -160,6 +161,10 @@ public class MainActivity extends Activity {
             cbUltraCheck.setEnabled(on);
             cbUltraCheck.setAlpha(a);
         }
+        if (cbUltraLook != null) {
+            cbUltraLook.setEnabled(on);
+            cbUltraLook.setAlpha(a);
+        }
     }
 
     /** Le HUD du bot peut changer la vitesse / desactiver Ultra : on relit les reglages en revenant dans l'application. */
@@ -169,6 +174,7 @@ public class MainActivity extends Activity {
         try {
             cbUltra.setChecked(prefs.ultra());
             cbUltraCheck.setChecked(prefs.ultraCheck());
+            cbUltraLook.setChecked(prefs.ultraLook());
             cbHud.setChecked(prefs.hud());
             rbUltra[prefs.ultraSpeed()].setChecked(true);
         } finally {
@@ -551,6 +557,16 @@ public class MainActivity extends Activity {
                 new int[]{c(R.color.pink), c(R.color.muted)}));
         cbUltraCheck.setChecked(prefs.ultraCheck());
         settings.addView(cbUltraCheck, new LinearLayout.LayoutParams(MATCH, WRAP));
+        cbUltraLook = new CheckBox(this);
+        cbUltraLook.setText(t("Ultra Rapide / Sûr : lire le cœur pour ne pas retirer un j'aime déjà posé (la vidéo déjà aimée est seulement défilée). Max reste aveugle, le plus rapide",
+                "Ultra Fast / Safe: read the heart so an existing like is never removed (an already liked video is just scrolled). Max stays blind, the fastest"));
+        cbUltraLook.setTextColor(c(R.color.text));
+        cbUltraLook.setTextSize(13);
+        cbUltraLook.setButtonTintList(new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{c(R.color.pink), c(R.color.muted)}));
+        cbUltraLook.setChecked(prefs.ultraLook());
+        settings.addView(cbUltraLook, new LinearLayout.LayoutParams(MATCH, WRAP));
         cbHud = new CheckBox(this);
         cbHud.setText(t("Afficher le HUD à l'écran (pause, vitesse, action) : petit, à gauche, ne gêne jamais les appuis du bot",
                 "Show the on-screen HUD (pause, speed, action): small, on the left, never in the bot's way"));
@@ -572,6 +588,11 @@ public class MainActivity extends Activity {
         cbUltraCheck.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
             @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
                 if (!syncingUi) prefs.setUltraCheck(on);
+            }
+        });
+        cbUltraLook.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                if (!syncingUi) prefs.setUltraLook(on);
             }
         });
         cbHud.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
@@ -1710,6 +1731,7 @@ public class MainActivity extends Activity {
         prefs.setTurbo(cbTurbo.isChecked());
         prefs.setUltra(cbUltra.isChecked());
         prefs.setUltraCheck(cbUltraCheck.isChecked());
+        prefs.setUltraLook(cbUltraLook.isChecked());
         prefs.setHud(cbHud.isChecked());
         for (int i = 0; i < 3; i++) if (rbUltra[i].isChecked()) prefs.setUltraSpeed(i);
         prefs.saveTasks(cbTaskLike.isChecked(), cbTaskFollow.isChecked(), cbTaskComment.isChecked(),
@@ -1741,6 +1763,7 @@ public class MainActivity extends Activity {
         cbTurbo.setChecked(false);
         cbUltra.setChecked(Prefs.DEF_ULTRA);
         cbUltraCheck.setChecked(Prefs.DEF_ULTRA_CHECK);
+        cbUltraLook.setChecked(Prefs.DEF_ULTRA_LOOK);
         cbHud.setChecked(Prefs.DEF_HUD);
         rbUltra[Prefs.DEF_ULTRA_SPEED].setChecked(true);
         cbTaskLike.setChecked(true);

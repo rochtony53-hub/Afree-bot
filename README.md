@@ -59,6 +59,12 @@ compteur lu, bouton actualiser…). Collez-le pour comprendre pourquoi un télé
 
 Positions par défaut : ❤ X 91,4 % · Y 46,9 % ; ↻ X 90,7 % · Y 8,0 % (mesurées sur un écran 1080×2400).
 
+## Nouveautés 1.10.2 : HUD en une seule carte, Ultra sans retirer de j'aime, suivi patient
+
+- **HUD** : une seule carte compacte à gauche (hors de la zone de défilement et du cœur) : mode + vitesse, ❤ total et j'aime/min, secondes par vidéo (moyenne des dernières vidéos), mini-graphique de la dernière minute, état en cours, puis 3 boutons à icônes vectorielles (pause/lecture, vitesse MAX/RAP/SÛR/OFF, ■ menu). Déplaçable en glissant la carte. HUD décoché = seul le petit bouton ■ comme avant.
+- **Ultra Rapide / Sûr** : lit le cœur (capture rapide) ; s'il est déjà orange, la vidéo est seulement défilée (aucun j'aime retiré). Cœur illisible ou ambigu = on appuie quand même. **Max reste aveugle** (le plus rapide). Case « lire le cœur » décochable.
+- **Suivre (chaîne et profil Shorts)** : le bot reste dans la page tant que le suivi charge ; il ne part que lorsque « Following » s'affiche et reste stable ~1,2 s. Aucun 2ᵉ appui avant 7 s (il annulerait le suivi en cours de chargement).
+
 ## Nouveautés 1.10.1 : Ultra fiabilisé + HUD (tout est décochable)
 **Cases dans Réglages (chacune enregistrée tout de suite) : décochée = l'ancien comportement (1.9.x) exactement, cochée = le nouveau.**
 - **Mode ULTRA** (Shorts, coché par défaut) : UN SEUL appui sur le ❤ par vidéo, sans lire sa couleur, sans capture, sans vérification, **sans jamais passer une vidéo**.

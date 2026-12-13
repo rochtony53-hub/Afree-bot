@@ -437,6 +437,22 @@ public class RulesTest {
         check("V8: apres 2 defilements inutiles on laisse la logique du fil",
                 TextRules.ultraSameAction(TextRules.ULTRA_SAME_READS + 1, TextRules.ULTRA_MAX_RESWIPES) == TextRules.ULTRA_GIVEUP);
 
+        // 12) Ultra : ne pas retirer un j'aime deja pose
+        float thr = TextRules.likedThreshold(0.6f);
+        check("L1: coeur orange -> on ne touche pas", TextRules.ultraSkipLiked(0.9f, thr));
+        check("L2: coeur vide -> on appuie", !TextRules.ultraSkipLiked(0.02f, thr));
+        check("L3: illisible (-1) -> on appuie", !TextRules.ultraSkipLiked(-1f, thr));
+        check("L4: ambigu -> on appuie", !TextRules.ultraSkipLiked(TextRules.RATIO_AMBIGUOUS, thr));
+
+        // 13) Suivre : on reste jusqu'a validation, jamais de 2e appui pendant le chargement
+        check("F1: Following pas encore stable -> attendre", TextRules.followDecision(2, 300, 1, 0) == TextRules.F_WAIT
+                && TextRules.followDecision(2, 900, 1, TextRules.FOLLOW_HOLD_MS - 1) == TextRules.F_WAIT);
+        check("F2: Following stable -> confirme", TextRules.followDecision(2, 2000, 1, TextRules.FOLLOW_HOLD_MS) == TextRules.F_CONFIRM);
+        check("F3: encore Follow apres 2 s -> on attend (chargement)", TextRules.followDecision(1, 2200, 1, 0) == TextRules.F_WAIT
+                && TextRules.followDecision(1, TextRules.FOLLOW_RETAP_MS - 1, 1, 0) == TextRules.F_WAIT);
+        check("F4: encore Follow apres 7 s -> 2e appui", TextRules.followDecision(1, TextRules.FOLLOW_RETAP_MS, 1, 0) == TextRules.F_RETAP);
+        check("F5: 2 appuis puis 7 s -> abandon", TextRules.followDecision(1, TextRules.FOLLOW_RETAP_MS, 2, 0) == TextRules.F_GIVEUP);
+
         System.out.println("Regles : " + total + " verifications, " + fails + " echec(s)");
         System.exit(fails == 0 ? 0 : 1);
     }

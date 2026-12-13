@@ -14,6 +14,7 @@ final class Prefs {
     static final boolean DEF_FAST_MODE = true;
     static final boolean DEF_ULTRA = true;       // mode Ultra (Shorts) actif par defaut
     static final boolean DEF_ULTRA_CHECK = true; // Ultra : attendre que la video change avant d'appuyer
+    static final boolean DEF_ULTRA_LOOK = true;  // Ultra Rapide/Sur : lire le coeur pour ne pas retirer un j'aime deja pose
     static final boolean DEF_HUD = true;         // petit HUD (pause, vitesse, action) a l'ecran
     static final int DEF_ULTRA_SPEED = 1;        // 0 Max, 1 Rapide, 2 Sur
     static final int DEF_LIKE_PERCENT = 100;
@@ -73,6 +74,8 @@ final class Prefs {
     void setUltra(boolean v) { sp.edit().putBoolean("ultra", v).apply(); }
     boolean ultraCheck() { return sp.getBoolean("ultra_check", DEF_ULTRA_CHECK); }
     void setUltraCheck(boolean v) { sp.edit().putBoolean("ultra_check", v).apply(); }
+    boolean ultraLook() { return sp.getBoolean("ultra_look", DEF_ULTRA_LOOK); }
+    void setUltraLook(boolean v) { sp.edit().putBoolean("ultra_look", v).apply(); }
     boolean hud() { return sp.getBoolean("hud", DEF_HUD); }
     void setHud(boolean v) { sp.edit().putBoolean("hud", v).apply(); }
     int ultraSpeed() { return TextRules.ultraSpeed(sp.getInt("ultra_speed", DEF_ULTRA_SPEED)); }
@@ -274,6 +277,7 @@ final class Prefs {
         setUltra(DEF_ULTRA);
         setUltraSpeed(DEF_ULTRA_SPEED);
         setUltraCheck(DEF_ULTRA_CHECK);
+        setUltraLook(DEF_ULTRA_LOOK);
         setHud(DEF_HUD);
         setTaskShuffle(true);
         setCommentsText("");
