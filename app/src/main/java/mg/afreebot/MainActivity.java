@@ -574,8 +574,8 @@ public class MainActivity extends Activity {
         cbUltraBlind.setChecked(prefs.ultraBlind());
         settings.addView(cbUltraBlind, new LinearLayout.LayoutParams(MATCH, WRAP));
         cbUltraLook = new CheckBox(this);
-        cbUltraLook.setText(t("OPTION (déconseillé) : Ultra Rapide / Sûr lit le cœur et saute les vidéos déjà aimées. Si la lecture se trompe, une vidéo peut rester sans j'aime. Décoché = j'aime sur CHAQUE vidéo (AFree compte le j'aime une seule fois, même retiré)",
-                "Ultra Fast / Safe: read the heart so an existing like is never removed (an already liked video is just scrolled). Max stays blind, the fastest"));
+        cbUltraLook.setText(t("Rapide / Sûr : contrôler le cœur — pas de nouvel appui si la vidéo est déjà aimée, et vérifier que le j'aime est bien pris (sinon on réappuie, 2 fois au plus). Max reste aveugle",
+                "Fast / Safe: check the heart — no new tap if the video is already liked, and make sure the like was taken (otherwise tap again, at most twice). Max stays blind"));
         cbUltraLook.setTextColor(c(R.color.text));
         cbUltraLook.setTextSize(13);
         cbUltraLook.setButtonTintList(new ColorStateList(

@@ -14,7 +14,7 @@ final class Prefs {
     static final boolean DEF_FAST_MODE = true;
     static final boolean DEF_ULTRA = true;       // mode Ultra (Shorts) actif par defaut
     static final boolean DEF_ULTRA_CHECK = true; // Ultra : attendre que la video change avant d'appuyer
-    static final boolean DEF_ULTRA_LOOK = false; // OPTION : lire le coeur (Rapide/Sur). Desactive par defaut : le j'aime sur CHAQUE video prime (AFree compte 1 fois meme si retire)
+    static final boolean DEF_ULTRA_LOOK = true;  // Rapide/Sur : controler le coeur (pas de nouvel appui si deja aime) et verifier que le j'aime est pris
     static final boolean DEF_ULTRA_BLIND = true;  // Max : mode eclair (coeur -> defilement -> coeur, sans lire l'ecran a chaque video)
     static final boolean DEF_HUD = true;         // petit HUD (pause, vitesse, action) a l'ecran
     static final int DEF_ULTRA_SPEED = 1;        // 0 Max, 1 Rapide, 2 Sur
@@ -77,8 +77,8 @@ final class Prefs {
     void setUltraCheck(boolean v) { sp.edit().putBoolean("ultra_check", v).apply(); }
     boolean ultraBlind() { return sp.getBoolean("ultra_blind", DEF_ULTRA_BLIND); }
     void setUltraBlind(boolean v) { sp.edit().putBoolean("ultra_blind", v).apply(); }
-    boolean ultraLook() { return sp.getBoolean("ultra_look2", DEF_ULTRA_LOOK); }
-    void setUltraLook(boolean v) { sp.edit().putBoolean("ultra_look2", v).apply(); }
+    boolean ultraLook() { return sp.getBoolean("ultra_look3", DEF_ULTRA_LOOK); }
+    void setUltraLook(boolean v) { sp.edit().putBoolean("ultra_look3", v).apply(); }
     boolean hud() { return sp.getBoolean("hud", DEF_HUD); }
     void setHud(boolean v) { sp.edit().putBoolean("hud", v).apply(); }
     int ultraSpeed() { return TextRules.ultraSpeed(sp.getInt("ultra_speed", DEF_ULTRA_SPEED)); }

@@ -7,6 +7,9 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Canvas;
+import android.graphics.LinearGradient;
+import android.graphics.Matrix;
+import android.graphics.Shader;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
@@ -161,6 +164,9 @@ public class AfreeBotService extends AccessibilityService {
     static volatile int sessionUltra;    // j'aime envoyes en mode Ultra (1 appui, non verifie) pendant la session
     private int ultraWait;               // Ultra : relectures avant d'utiliser les coordonnees (bouton pas encore affiche)
     private int ultraFail;
+    private int ultraVerify;                // 0 rien, 1 appui donne (attente du controle), 2 lecture du coeur en cours
+    private long ultraVerifyAt, ultraVerifySig;
+    private int ultraRetaps, ultraConfirm;
     private long ultraKey;               // Ultra : lecture precedente (video + position du coeur) : on touche quand l'ecran ne bouge plus
     private int ultraSteady;             // Ultra : relectures en attendant que l'ecran se stabilise
     private long ultraLastSig;           // Ultra : signature de la derniere video touchee
@@ -172,6 +178,11 @@ public class AfreeBotService extends AccessibilityService {
     private ImageView hudPauseBtn;
     private TextView hudSpeedBtn, hudTitle, hudStats, hudRate, hudAction;
     private HudBars hudBars;
+    private GradientDrawable hudCardBg;
+    private LinearGradient hudShader;
+    private Matrix hudMat;
+    private Runnable hudShimmerRun;
+    private float hudPhase;
     private long hudAt;
     private final long[] hudVid = new long[256];    // instants des videos traitees (statistiques du HUD)
     private int hudVidN;
@@ -431,6 +442,8 @@ public class AfreeBotService extends AccessibilityService {
         ultraLastSig = 0L;
         ultraTapped = false;
         hudVidN = 0;
+        ultraVerify = 0;
+        ultraConfirm = 0;
         blindHave = false;
         blindWasActive = false;
         blindDisabled = false;
@@ -1134,6 +1147,7 @@ public class AfreeBotService extends AccessibilityService {
         }
         ultraWait = 0;
         long sig = signatureOf(scr);
+        if (ultraVerify != 0) return ultraVerifyStep(t, hp, sig);
         long key = sig * 31L + hp[0] * 1009L + hp[1];
         boolean stable = key == ultraKey;
         ultraKey = key;
@@ -1166,9 +1180,16 @@ public class AfreeBotService extends AccessibilityService {
                 probeState = 0;
                 if (ratio >= 0f) shotFails = 0;
                 if (TextRules.ultraSkipLiked(ratio, likedThreshold())) {
+                    if (ultraConfirm < 1) {            // on ne saute une video qu'apres 2 lectures « deja orange » de suite
+                        ultraConfirm++;
+                        releaseTargets(t);
+                        return 30;
+                    }
+                    ultraConfirm = 0;
                     releaseTargets(t);
                     return ultraAlreadyLiked(sig, ratio);
                 }
+                ultraConfirm = 0;
                 // coeur vide, ambigu ou illisible -> appui ci-dessous
             } else {
                 long wait = SHOT_GAP - (nowL - lastShotAt);
@@ -1223,7 +1244,103 @@ public class AfreeBotService extends AccessibilityService {
                 log("Ultra #" + sessionUltra + " : 1 appui sur ❤ via " + how + (repeat ? "(vidéo déjà vue)" : ""));
             }
         }
+        if (ok && ultraVerifyWanted()) {                  // on controle que le coeur est bien devenu orange
+            tasksMask |= TextRules.T_LIKE;
+            ultraVerify = 1;
+            ultraVerifySig = sig;
+            ultraVerifyAt = SystemClock.uptimeMillis();
+            ultraRetaps = 0;
+            return 40;
+        }
         setStatus(Lang.t("Mode ULTRA : ", "ULTRA mode: ") + sessionUltra + Lang.t(" vidéos", " videos"));
+        return 30;
+    }
+
+    /** Rapide / Sur avec « controler le coeur » : apres l'appui on verifie que le j'aime est pris. */
+    private boolean ultraVerifyWanted() {
+        return prefs.ultraLook() && prefs.ultraSpeed() != 0 && canProbe();
+    }
+
+    private long ultraVerifyStep(Targets t, int[] hp, long sig) {
+        long now = SystemClock.uptimeMillis();
+        if (sig != 0L && ultraVerifySig != 0L && sig != ultraVerifySig) {      // la video a deja change : fini
+            releaseTargets(t);
+            ultraVerify = 0;
+            tasksMask &= ~TextRules.T_LIKE;
+            return 30;
+        }
+        setStatus(Lang.t("Ultra : je vérifie le j'aime…", "Ultra: checking the like…"));
+        if (ultraVerify == 1) {
+            long w = 300L - (now - ultraVerifyAt);                              // laisser l'animation du coeur se terminer
+            if (w > 0) {
+                releaseTargets(t);
+                return w;
+            }
+            if (t.node != null && t.node.checkable) {
+                return ultraVerifyResult(t, hp, t.node.checked ? 1 : 0);
+            }
+            if (canProbe()) {
+                long g = SHOT_GAP - (now - lastShotAt);
+                if (g > 0) {
+                    releaseTargets(t);
+                    return g + 10;
+                }
+                if (launchProbe(hp[0], hp[1], sig)) {
+                    releaseTargets(t);
+                    ultraVerify = 2;
+                    ultraVerifyAt = now;
+                    return 50;
+                }
+            }
+            return ultraVerifyResult(t, hp, -1);                                // impossible a lire : on considere que c'est pris
+        }
+        if (probeState == 1) {
+            releaseTargets(t);
+            if (now - probeStartedAt < 900) return 40;
+            probeToken++;
+            probeState = 0;
+            registerShotFailure("sans réponse (contrôle Ultra)");
+            ultraVerify = 0;
+            tasksMask &= ~TextRules.T_LIKE;
+            return 30;
+        }
+        if (probeState == 2 && probeSig == sig) {
+            float ratio = probeRatio;
+            probeState = 0;
+            if (ratio >= 0f) shotFails = 0;
+            return ultraVerifyResult(t, hp, ratio < 0f ? -1 : (ratio >= likedThreshold() ? 1 : 0));
+        }
+        probeState = 0;
+        releaseTargets(t);
+        ultraVerify = 0;
+        tasksMask &= ~TextRules.T_LIKE;
+        return 30;
+    }
+
+    /** liked : 1 = coeur orange (pris), 0 = coeur vide (pas pris), -1 = illisible. */
+    private long ultraVerifyResult(Targets t, int[] hp, int liked) {
+        if (liked == 0 && ultraRetaps < 2) {
+            ultraRetaps++;
+            StringBuilder how = new StringBuilder();
+            int strat = learner.choose(applicability(t));
+            boolean ok = doStrategy(strat, t, how);
+            releaseTargets(t);
+            if (!ok) {
+                how.append("-> appui direct ");
+                lastTapAt = SystemClock.uptimeMillis();
+                Path p = new Path();
+                p.moveTo(hp[0], hp[1]);
+                gesture(p, TextRules.ULTRA_TAP_MS + 20);
+            }
+            ultraVerify = 1;
+            ultraVerifyAt = SystemClock.uptimeMillis();
+            log("Ultra : cœur pas orange après l'appui, nouvel appui " + ultraRetaps + "/2 via " + how);
+            return 40;
+        }
+        releaseTargets(t);
+        if (liked == 0) log("Ultra : j'aime non confirmé après 2 nouveaux appuis, vidéo suivante");
+        ultraVerify = 0;
+        tasksMask &= ~TextRules.T_LIKE;
         return 30;
     }
 
@@ -4234,7 +4351,7 @@ public class AfreeBotService extends AccessibilityService {
 
         HudBars(Context c) {
             super(c);
-            pv.setColor(0xAA22D3EE);
+            pv.setColor(0xAA22C55E);
             pl.setColor(0xFFFF4D8D);
         }
 
@@ -4260,6 +4377,37 @@ public class AfreeBotService extends AccessibilityService {
                 if (likes[i] > 0) c.drawRect(x, h - Math.max(hl, 2f), x + bw, h, pl);
             }
         }
+    }
+
+    private static int blendColor(int a, int b, float k) {
+        int r = Math.round(((a >> 16) & 255) * (1f - k) + ((b >> 16) & 255) * k);
+        int g = Math.round(((a >> 8) & 255) * (1f - k) + ((b >> 8) & 255) * k);
+        int bl = Math.round((a & 255) * (1f - k) + (b & 255) * k);
+        return 0xFF000000 | (r << 16) | (g << 8) | bl;
+    }
+
+    /** Or qui brille : le titre est balaye par un reflet dore et le cadre pulse (≈ 11 images/s, tres leger). */
+    private void startHudShimmer(final int cardW) {
+        try {
+            if (hudTitle == null) return;
+            hudShader = new LinearGradient(0, 0, Math.max(1, cardW) * 0.7f, 0,
+                    new int[]{0xFFB8860B, 0xFFFFD34D, 0xFFFFF6C0, 0xFFFFD34D, 0xFFB8860B}, null, Shader.TileMode.MIRROR);
+            hudMat = new Matrix();
+            hudTitle.getPaint().setShader(hudShader);
+            hudShimmerRun = new Runnable() {
+                @Override public void run() {
+                    if (hudTitle == null || hudShader == null) return;
+                    hudPhase = (hudPhase + 0.04f) % 1f;
+                    hudMat.setTranslate(hudPhase * Math.max(1, cardW) * 1.4f, 0);
+                    hudShader.setLocalMatrix(hudMat);
+                    hudTitle.invalidate();
+                    float k = (float) (0.5 + 0.5 * Math.sin(hudPhase * 2 * Math.PI));
+                    if (hudCardBg != null) hudCardBg.setStroke(dp(2), blendColor(0xFFB8860B, 0xFFFFE066, k));
+                    handler.postDelayed(this, 90);
+                }
+            };
+            handler.post(hudShimmerRun);
+        } catch (Throwable ignored) { }
     }
 
     private void hudNoteVideo() { hudVid[hudVidN++ & 255] = SystemClock.uptimeMillis(); }
@@ -4333,7 +4481,8 @@ public class AfreeBotService extends AccessibilityService {
                 GradientDrawable cbg = new GradientDrawable();
                 cbg.setCornerRadius(dp(12));
                 cbg.setColor(0xE60B1220);
-                cbg.setStroke(dp(1), 0xCCFF2BD6);
+                cbg.setStroke(dp(2), 0xFFFFD34D);
+                hudCardBg = cbg;
                 card.setBackground(cbg);
 
                 hudTitle = hudLine(11, 0xFFFFFFFF, true);
@@ -4358,7 +4507,7 @@ public class AfreeBotService extends AccessibilityService {
                 LinearLayout row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER);
-                hudPauseBtn = hudIcon(R.drawable.ic_hud_pause, 0xFFFFFFFF, 0xFF22D3EE, btn);
+                hudPauseBtn = hudIcon(R.drawable.ic_hud_pause, 0xFFFFFFFF, 0xFF22C55E, btn);
                 hudPauseBtn.setContentDescription(Lang.t("Pause / reprise", "Pause / resume"));
                 hudPauseBtn.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) { togglePause(); }
@@ -4373,7 +4522,7 @@ public class AfreeBotService extends AccessibilityService {
                 GradientDrawable sbg = new GradientDrawable();
                 sbg.setShape(GradientDrawable.OVAL);
                 sbg.setColor(0xE6101828);
-                sbg.setStroke(dp(2), 0xFF22D3EE);
+                sbg.setStroke(dp(2), 0xFF22C55E);
                 hudSpeedBtn.setBackground(sbg);
                 LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(btn, btn);
                 slp.leftMargin = dp(1);
@@ -4470,6 +4619,7 @@ public class AfreeBotService extends AccessibilityService {
                 }
             });
             wm.addView(target, lp);
+            if (hud) startHudShimmer(lp.width);
             overlay = target;
             overlayLp = lp;
             overlayHidden = false;
@@ -4535,7 +4685,7 @@ public class AfreeBotService extends AccessibilityService {
                 if (d != null) {
                     d = d.mutate();
                     d.setBounds(0, 0, dp(11), dp(11));
-                    d.setTint(prefs.ultra() ? 0xFF22D3EE : 0xFF6B7A99);
+                    d.setTint(prefs.ultra() ? 0xFF4ADE80 : 0xFF6B7A99);
                     hudSpeedBtn.setCompoundDrawables(null, d, null, null);
                 }
             }
@@ -4556,6 +4706,8 @@ public class AfreeBotService extends AccessibilityService {
             probeState = 0;
             probeToken++;
             blindWasActive = false;
+            ultraVerify = 0;
+            ultraConfirm = 0;
             setStatus(Lang.t("Reprise…", "Resuming…"));
         }
         hudRefresh(true);
@@ -4573,6 +4725,8 @@ public class AfreeBotService extends AccessibilityService {
         }
         ultraKey = 0L;
         ultraSame = 0;
+        ultraVerify = 0;
+        ultraConfirm = 0;
         probeState = 0;
         probeToken++;
         log("Vitesse (HUD) : " + hudSpeedLabel());
@@ -4674,6 +4828,10 @@ public class AfreeBotService extends AccessibilityService {
     }
 
     private void hideOverlay() {
+        if (hudShimmerRun != null) handler.removeCallbacks(hudShimmerRun);
+        hudShimmerRun = null;
+        hudShader = null;
+        hudCardBg = null;
         View o = overlay;
         overlay = null;
         overlayLp = null;

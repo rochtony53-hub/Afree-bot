@@ -59,6 +59,11 @@ compteur lu, bouton actualiser…). Collez-le pour comprendre pourquoi un télé
 
 Positions par défaut : ❤ X 91,4 % · Y 46,9 % ; ↻ X 90,7 % · Y 8,0 % (mesurées sur un écran 1080×2400).
 
+## Nouveautés 1.10.5 : j'aime vérifié (Rapide / Sûr) + HUD doré
+
+- **Rapide / Sûr** : avant d'appuyer, le cœur est contrôlé ; la vidéo n'est sautée que si deux lectures de suite le voient déjà orange (ou si le bouton indique « aimé »). Après l'appui, on vérifie que le cœur est devenu orange ; sinon nouvel appui (2 au plus). Jamais de 2ᵉ appui sur une vidéo qui a déjà son j'aime ; si le défilement est en retard, on attend que la vidéo change. Case « contrôler le cœur » activée par défaut (nouvelle clé : l'ancien réglage est ignoré). Max reste aveugle / éclair.
+- **HUD** : or qui brille (reflet qui balaie le titre, cadre qui pulse) ; le bleu ciel est devenu vert.
+
 ## Nouveautés 1.10.4 : Max « éclair » (≈ 0,6 s par vidéo)
 
 - Max n'a plus à relire l'écran à chaque vidéo : ❤ → défilement → ❤ … (départ du défilement fixe, aucun parcours de l'arbre d'accessibilité).
