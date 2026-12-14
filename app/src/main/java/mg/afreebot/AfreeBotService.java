@@ -1487,7 +1487,9 @@ public class AfreeBotService extends AccessibilityService {
         }
         if (sessionSwipes == before) return d;                 // geste refuse : on reessaie
         blindStage = blindN >= BLIND_CHECK_EVERY ? 2 : 0;
-        return Math.max(d, BLIND_SETTLE_MS + rnd.nextInt(40));
+        // Clic d'accessibilite (LEGACY) : insensible a l'animation ; appui par geste : on laisse finir l'animation du defilement
+        boolean gestureFree = learner.locked() == LikeLearner.LEGACY || gestureRefuseStreak >= 2;
+        return Math.max(d, (gestureFree ? BLIND_SETTLE_MS - 60 : BLIND_SETTLE_MS + 80) + rnd.nextInt(40));
     }
 
     /** Controle complet (une lecture d'ecran toutes les 8 videos). */

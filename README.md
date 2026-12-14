@@ -59,6 +59,10 @@ compteur lu, bouton actualiser…). Collez-le pour comprendre pourquoi un télé
 
 Positions par défaut : ❤ X 91,4 % · Y 46,9 % ; ↻ X 90,7 % · Y 8,0 % (mesurées sur un écran 1080×2400).
 
+## Nouveautés 1.10.8 : Max éclair ≈ 1 s par vidéo, j'aime d'abord
+
+- Attente après le défilement adaptée à la méthode d'appui : ~0,24 s si le j'aime se fait par clic d'accessibilité (insensible à l'animation), ~0,38 s si c'est un appui par geste (sinon l'appui est avalé par l'animation). Cadence visée : ≈ 0,8 à 1 s par vidéo, un j'aime à chaque vidéo.
+
 ## Nouveautés 1.10.7 : repli quand les gestes sont refusés (Honor 8X)
 
 - Si le système refuse ou annule les gestes (appui / défilement) 2 fois de suite, le bot bascule sur les **actions d'accessibilité** : clic du bouton ❤ (ou de la 1re icône de la colonne) et défilement de la liste verticale des Shorts, sans aucun geste. Il retente un vrai geste toutes les 15 vidéos.
