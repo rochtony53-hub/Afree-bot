@@ -439,6 +439,12 @@ public class RulesTest {
 
         // 12) Ultra : ne pas retirer un j'aime deja pose
         float thr = TextRules.likedThreshold(0.6f);
+        // v1.10.9 : garde-fou « toujours liker »
+        check("F1: 3 videos sans appui -> pas encore force", !TextRules.shouldForceLike(3));
+        check("F2: 4 videos sans appui -> force", TextRules.shouldForceLike(4) && TextRules.shouldForceLike(20));
+        check("F3: aucun appui = compteur 0 -> pas force", !TextRules.shouldForceLike(0));
+        check("F4: bouton « Favori » / « Curtir » reconnus comme j'aime", TextRules.looksLikeLikeButton("favori", "") && TextRules.looksLikeLikeButton("curtir", ""));
+        check("F5: « Déjà aimé » / « Unlike » jamais pris pour le bouton", !TextRules.looksLikeLikeButton("déjà aimé", "") && !TextRules.looksLikeLikeButton("unlike", ""));
         check("L1: coeur orange -> on ne touche pas", TextRules.ultraSkipLiked(0.9f, thr));
         check("L2: coeur vide -> on appuie", !TextRules.ultraSkipLiked(0.02f, thr));
         check("L3: illisible (-1) -> on appuie", !TextRules.ultraSkipLiked(-1f, thr));

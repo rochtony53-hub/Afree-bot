@@ -13,7 +13,7 @@ final class TextRules {
     /** Mots qui designent un bouton "j'aime". */
     private static final String[] LIKE_WORDS = {
             "j'aime", "jaime", "like", "aimer", "love", "me gusta", "tiako",
-            "heart", "coeur", "c\u0153ur"
+            "heart", "coeur", "c\u0153ur", "favori", "favorite", "curtir", "gef\u00e4llt", "mag ich", "mi piace"
     };
 
     /**
@@ -357,6 +357,13 @@ final class TextRules {
     }
 
     /** Ultra (Rapide / Sur) : le coeur est-il deja orange ? Illisible ou ambigu = on appuie quand meme (le j'aime reste prioritaire). */
+    // ---- v1.10.9 : garde-fou « toujours liker » : N videos de suite sans aucun appui = lecture suspecte -> on appuie quand meme ----
+    static final int FORCE_AFTER_NOTAP = 4;       // videos d'affilee sans appui avant de forcer
+    static final int FORCE_MAX_TAPS = 8;          // appuis forces au plus, tant qu'aucun j'aime n'est confirme
+
+    /** Faut-il forcer l'appui (ignorer lecture de couleur, memoire des videos, ecran « sans video ») ? */
+    static boolean shouldForceLike(int noTapStreak) { return noTapStreak >= FORCE_AFTER_NOTAP; }
+
     static boolean ultraSkipLiked(float ratio, float threshold) {
         return ratio >= 0f && ratio >= threshold;
     }

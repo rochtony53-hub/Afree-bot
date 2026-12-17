@@ -438,6 +438,13 @@ adaptative (Android 8+), ronde, et monochrome (icônes thématiques Android 13+)
 - Le défilement démarre à droite de la légende pour ne jamais toucher le pseudo/avatar.
 - Arrêt automatique après 5 gestes refusés ou 8 erreurs internes consécutives.
 
+## v1.10.9 : « toujours liker »
+- **Garde-fou** : si 4 vidéos de suite passent SANS aucun appui sur le ❤ (lecture « déjà orange », mémoire « doublon », écran jugé « sans vidéo »), le bot passe en mode « toujours liker » : il touche le ❤ quand même (tous les modes : Max, Rapide, Sûr, Off). Seul l'état fiable « coché » d'un bouton accessible est encore respecté.
+- Le mode s'arrête dès qu'un j'aime est confirmé (cœur orange après l'appui) ou après 8 appuis forcés.
+- Reconnaissance d'une vidéo : la 1re icône cliquable de la colonne de droite suffit (hors publicité), plus seulement un bouton nommé « j'aime ».
+- Mots de bouton ajoutés : favori, favorite, curtir, gefällt, mag ich, mi piace.
+- Le journal indique « Aucun appui sur N vidéos… mode toujours liker » et « J'aime confirmé : retour au fonctionnement normal ».
+
 ## Build et signature
 
 - Push sur `main` → GitHub Actions construit `AfreeBot.apk`.

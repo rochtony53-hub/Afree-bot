@@ -432,6 +432,9 @@ public class AfreeBotService extends AccessibilityService {
         nullRoots = 0;
         gestureBusy = false;
         sessionLikes = 0;
+        noTapStreak = 0;
+        forceLike = false;
+        forceTaps = 0;
         sessionUnverified = 0;
         sessionTurbo = 0;
         sessionUltra = 0;
@@ -926,8 +929,14 @@ public class AfreeBotService extends AccessibilityService {
         if (!planned) {
             Targets t0 = findTargets(root);
             boolean likeNode = t0.node != null;
+            // v1.10.9 : une icone cliquable dans la colonne de droite (1re icone = coeur) suffit a reconnaitre une video (hors publicite)
+            if (!likeNode && t0.struct != null && !TextRules.isAdScreen(scr.texts)) likeNode = true;
             releaseTargets(t0);
             lastKind = classifyScreen(scr, likeNode);
+            if (forceLike && lastKind == TextRules.KIND_NONE && mode == Prefs.MODE_SHORTS) {
+                lastKind = TextRules.KIND_VIDEO;              // mode « toujours liker » : un ecran non reconnu (hors publicite) est traite comme une video
+                if (noVideoStreak < 3) log("Écran non reconnu traité comme une vidéo (mode « toujours liker »)");
+            }
             long fp = fingerprintOf(scr);
             if (ultraOn() && prefs.ultraCheck() && ultraTapped) {
                 // La derniere video a ete touchee : on ne retouche JAMAIS la meme (defilement en retard) ; on attend la nouvelle video.
@@ -1036,6 +1045,46 @@ public class AfreeBotService extends AccessibilityService {
     }
 
     /** Aucune publication video a l'ecran (publicite, fil vide) : JAMAIS de clic, on defile. */
+    // ---- v1.10.9 : garde-fou « toujours liker » ----
+    private int noTapStreak, forceTaps;
+    private boolean forceLike;
+
+    /** Un appui sur le coeur est parti. */
+    private void noteTap() {
+        noTapStreak = 0;
+        if (forceLike && ++forceTaps >= TextRules.FORCE_MAX_TAPS) {
+            forceLike = false;
+            forceTaps = 0;
+            log("Mode « toujours liker » terminé (appuis forcés effectués)");
+        }
+    }
+
+    /** Une video est passee sans aucun appui (deja aimee, ecran non reconnu, doublon...). */
+    private void noteNoTap(String why) {
+        if (!prefs.taskLike() || prefs.likePercent() < 100 || mode != Prefs.MODE_SHORTS) return;   // j'aime non voulus / partiels : rien a forcer
+        noTapStreak++;
+        if (!forceLike && TextRules.shouldForceLike(noTapStreak)) {
+            forceLike = true;
+            forceTaps = 0;
+            log("Aucun appui sur " + noTapStreak + " vidéos de suite (" + why + ") : mode « toujours liker », le ❤ est touché même si la lecture dit « déjà aimé / doublon / écran inconnu »");
+            pushHudNote();
+        }
+    }
+
+    private void pushHudNote() {
+        setStatus(Lang.t("Aucun j'aime depuis plusieurs vidéos : j'appuie sur le ❤ de force", "No like for several videos: forcing the ❤ tap"));
+    }
+
+    /** Un j'aime est CONFIRME (coeur orange apres l'appui) : la lecture fonctionne, on revient au fonctionnement normal. */
+    private void noteConfirmed() {
+        noTapStreak = 0;
+        if (forceLike) {
+            forceLike = false;
+            forceTaps = 0;
+            log("J'aime confirmé : retour au fonctionnement normal");
+        }
+    }
+
     private long stepNoVideo() {
         boolean ad = lastKind == TextRules.KIND_AD;
         if (!ad && noVideoRescans < (ultraOn() ? 6 : 2)) {
@@ -1056,6 +1105,7 @@ public class AfreeBotService extends AccessibilityService {
             return 2500;                       // AFree recharge : on lui laisse le temps (reseau lent)
         }
         noVideoStreak++;
+        if (!ad) noteNoTap("écran sans vidéo reconnue");
         setStatus(ad ? Lang.t("Publicité détectée : aucun clic", "Ad detected: no click")
                 : Lang.t("Pas de publication vidéo : aucun clic", "No video post: no click"));
         log((ad ? "Publicité" : "Écran sans vidéo (ni ❤, ni commentaires)")
@@ -1102,6 +1152,11 @@ public class AfreeBotService extends AccessibilityService {
         if (outcome == 1) {
             consecSkipped = 0;
             refreshStreak = 0;
+        } else {
+            noteNoTap(outcome == 2 ? "déjà aimée / doublon" : "aucune tâche j'aime");
+        }
+        if (outcome == 1) {
+            // rien de plus
         } else if (outcome == 2) {
             consecSkipped++;
             log("Vidéo déjà traitée (" + consecSkipped + " d'affilée)");
@@ -1167,7 +1222,7 @@ public class AfreeBotService extends AccessibilityService {
         boolean repeat = sig != 0L && prefs.hasSeen(sig);            // sert seulement a decider d'actualiser le fil : on touche TOUJOURS
         // Rapide / Sur : on LIT le coeur (capture rapide, sans bloquer) pour ne pas retirer un j'aime deja pose ; Max reste aveugle.
         // Coeur illisible / ambigu / capture indisponible : on appuie quand meme (le j'aime reste prioritaire).
-        if (prefs.ultraLook() && prefs.ultraSpeed() != 0 && canProbe()) {
+        if (prefs.ultraLook() && prefs.ultraSpeed() != 0 && canProbe() && !forceLike) {
             long nowL = SystemClock.uptimeMillis();
             if (t.node != null && t.node.checked) {
                 releaseTargets(t);
@@ -1245,6 +1300,7 @@ public class AfreeBotService extends AccessibilityService {
             blindHave = true;
             ultraLastSig = sig;
             ultraTapped = true;
+            noteTap();
             sessionLikes++; hudNoteLike();
             sessionUltra++;
             prefs.addLikes(1);
@@ -1349,6 +1405,7 @@ public class AfreeBotService extends AccessibilityService {
             return 40;
         }
         releaseTargets(t);
+        if (liked == 1) noteConfirmed();
         if (liked == 0) log("Ultra : j'aime non confirmé après 2 nouveaux appuis, vidéo suivante");
         ultraVerify = 0;
         tasksMask &= ~TextRules.T_LIKE;
@@ -1463,6 +1520,7 @@ public class AfreeBotService extends AccessibilityService {
             safeRecycle(r);
         }
         if (!ok) return 150;
+        noTapStreak = 0;
         blindTaps++;
         blindN++;
         sessionLikes++; hudNoteLike();
@@ -1748,13 +1806,13 @@ public class AfreeBotService extends AccessibilityService {
      */
     private boolean doLike(AccessibilityNodeInfo root, long sig, float ratio) {
         float thr = likedThreshold();
-        if (ratio >= thr) {
+        if (ratio >= thr && !forceLike) {
             if (sig != 0L) prefs.markSeen(sig);
             if (outcome != 1) outcome = 2;
             log("Cœur déjà orange (" + pct(ratio) + ") : on ne touche pas");
             return true;
         }
-        if (ratio < 0f && sig != 0L && prefs.hasSeen(sig)) {
+        if (ratio < 0f && sig != 0L && prefs.hasSeen(sig) && !forceLike) {
             // Un 2e appui retirerait le j'aime
             if (outcome != 1) outcome = 2;
             log("Vidéo déjà traitée : pas de j'aime (doublon)");
@@ -1779,8 +1837,9 @@ public class AfreeBotService extends AccessibilityService {
             setStatus(Lang.t("Bouton j'aime introuvable", "Like button not found"));
         }
         if (liked) {
+            noteTap();
             lastLikeSig = sig;
-            log("Appui j'aime via " + how + " : vérification…");
+            log("Appui j'aime via " + how + (forceLike ? " (forcé)" : "") + " : vérification…");
             // Vérification à CHAQUE appui : seule façon d'avoir un compteur exact et de ne jamais
             // laisser un j'aime retiré par erreur.
             vPending = true;
@@ -1987,6 +2046,7 @@ public class AfreeBotService extends AccessibilityService {
             if (prefs.turbo()) log("Turbo suspendu pour 10 j'aime (un appui sans effet)");
         }
         if (out == TextRules.OUT_LIKED) {
+            noteConfirmed();
             sessionLikes++; hudNoteLike();
             prefs.addLikes(1);
             outcome = 1;
