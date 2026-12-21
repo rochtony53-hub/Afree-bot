@@ -459,6 +459,45 @@ public class RulesTest {
         check("F4: encore Follow apres 7 s -> 2e appui", TextRules.followDecision(1, TextRules.FOLLOW_RETAP_MS, 1, 0) == TextRules.F_RETAP);
         check("F5: 2 appuis puis 7 s -> abandon", TextRules.followDecision(1, TextRules.FOLLOW_RETAP_MS, 2, 0) == TextRules.F_GIVEUP);
 
+        // 14) v1.10.10 : la video ne defile pas -> defilement renforce, jamais un 2e appui sur la meme video
+        check("S1: niveau 0 = geste habituel", TextRules.swipeLevelFor(0) == 0 && TextRules.swipeLevelFor(-3) == 0);
+        check("S2: les niveaux montent puis plafonnent a 3", TextRules.swipeLevelFor(1) == 1 && TextRules.swipeLevelFor(2) == 2
+                && TextRules.swipeLevelFor(3) == 3 && TextRules.swipeLevelFor(9) == 3);
+        check("S3: niveau 0 : duree et arrivee INCHANGEES",
+                TextRules.swipeMs(0, 117, 50) == 117 && Math.abs(TextRules.swipeEndY(0, 0f) - 0.26f) < 1e-6f
+                && Math.abs(TextRules.swipeEndY(0, 1f) - 0.32f) < 1e-6f);
+        check("S4: niveau 1 = long et lent (300-399 ms, arrivee 0,20-0,25)",
+                TextRules.swipeMs(1, 117, 0) == 300 && TextRules.swipeMs(1, 117, 99) == 399
+                && TextRules.swipeEndY(1, 0f) >= 0.20f && TextRules.swipeEndY(1, 1f) <= 0.25f + 1e-6f);
+        check("S5: niveaux 2 et 3 = tres lent (520-668 ms, arrivee 0,15-0,20)",
+                TextRules.swipeMs(2, 117, 0) == 520 && TextRules.swipeMs(3, 117, 99) == 668
+                && TextRules.swipeEndY(2, 0f) >= 0.15f && TextRules.swipeEndY(3, 1f) <= 0.20f + 1e-6f);
+        boolean slower = true, longer = true;
+        for (int lv = 1; lv <= 3; lv++) {
+            slower &= TextRules.swipeMs(lv, 117, 0) > 130;                               // plus lent que le geste Ultra (90-130 ms)
+            longer &= TextRules.swipeEndY(lv, 1f) < TextRules.swipeEndY(0, 0f);          // plus long que le geste habituel
+        }
+        check("S6: chaque niveau renforce est plus lent ET plus long que l'habituel", slower && longer);
+        check("S7: valeurs aleatoires hors plage = pas de depassement",
+                TextRules.swipeMs(1, 117, 500) == 399 && TextRules.swipeMs(2, 117, -4) == 520
+                && TextRules.swipeEndY(1, 5f) <= 0.25f + 1e-6f && TextRules.swipeEndY(1, -5f) >= 0.20f);
+        check("S8: on actualise le fil apres 6 defilements renforces",
+                !TextRules.stuckShouldRefresh(TextRules.STUCK_REFRESH_AFTER - 1) && TextRules.stuckShouldRefresh(TextRules.STUCK_REFRESH_AFTER));
+        check("S9: apres un 1er defilement refait, on attend moitie moins avant d'insister",
+                TextRules.ultraSameAction(TextRules.ULTRA_SAME_READS / 2, 1) == TextRules.ULTRA_WAIT
+                && TextRules.ultraSameAction(TextRules.ULTRA_SAME_READS / 2 + 1, 1) == TextRules.ULTRA_RESWIPE
+                && TextRules.ultraSameAction(TextRules.ULTRA_SAME_READS / 2 + 1, 0) == TextRules.ULTRA_WAIT);
+        check("S10: apres 2 defilements refaits : on abandonne l'attente (la video n'est pas retouchee, defilement renforce)",
+                TextRules.ultraSameAction(TextRules.ULTRA_SAME_READS / 2 + 1, TextRules.ULTRA_MAX_RESWIPES) == TextRules.ULTRA_GIVEUP);
+        // escalade complete : 2 defilements refaits (niveaux 1, 2) puis 4 passes bloquees (niveaux 3, 3, 3 puis actualisation)
+        int stuck = 0, refreshAt = -1;
+        StringBuilder ladder = new StringBuilder();
+        for (int i = 0; i < 12 && refreshAt < 0; i++) {
+            stuck++;
+            if (TextRules.stuckShouldRefresh(stuck)) refreshAt = stuck; else ladder.append(TextRules.swipeLevelFor(stuck));
+        }
+        check("S11: l'escalade monte 1,2,3,3,3 puis actualise (sans boucle infinie) : " + ladder, ladder.toString().equals("12333") && refreshAt == 6);
+
         System.out.println("Regles : " + total + " verifications, " + fails + " echec(s)");
         System.exit(fails == 0 ? 0 : 1);
     }

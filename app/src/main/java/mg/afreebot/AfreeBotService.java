@@ -173,6 +173,11 @@ public class AfreeBotService extends AccessibilityService {
     private boolean ultraTapped;         // Ultra : la derniere video a ete touchee (on attend que l'ecran change)
     private int ultraSame;               // Ultra : lectures de suite avec la meme video apres un defilement
     private int ultraReswipes;           // Ultra : defilements refaits parce que la video n'a pas change
+    // v1.10.10 : la video ne defile pas (telephone lent) -> defilement renforce, jamais un 2e appui sur la meme video
+    private int swipeLevel;              // 0 = geste habituel ; 1 = long et lent ; 2 = tres lent ; 3 = action d'accessibilite
+    private int stuckSwipes;             // defilements renforces de suite sans nouvelle video
+    private int stuckAlt;                // alternance action d'accessibilite / geste lent (niveau 3)
+    private boolean ultraStuck;          // la derniere video touchee est restee a l'ecran : on ne la retouche PAS
     // HUD
     private boolean paused;
     private ImageView hudPauseBtn;
@@ -458,6 +463,10 @@ public class AfreeBotService extends AccessibilityService {
         sessionUltraLiked = 0;
         ultraSame = 0;
         ultraReswipes = 0;
+        swipeLevel = 0;
+        stuckSwipes = 0;
+        stuckAlt = 0;
+        ultraStuck = false;
         paused = false;
         sessionUltraNoVideo = 0;
         turboStreak = 0;
@@ -938,7 +947,8 @@ public class AfreeBotService extends AccessibilityService {
                 if (noVideoStreak < 3) log("Écran non reconnu traité comme une vidéo (mode « toujours liker »)");
             }
             long fp = fingerprintOf(scr);
-            if (ultraOn() && prefs.ultraCheck() && ultraTapped) {
+            final long prevFp = lastFp;
+            if (ultraOn() && prefs.ultraCheck() && ultraTapped && lastKind == TextRules.KIND_VIDEO) {   // v1.10.10 : un ecran illisible ne vaut pas « la video a change »
                 // La derniere video a ete touchee : on ne retouche JAMAIS la meme (defilement en retard) ; on attend la nouvelle video.
                 long sg = signatureOf(scr);
                 if (!TextRules.ultraVideoChanged(sg, ultraLastSig, fp, lastFp)) {
@@ -950,12 +960,17 @@ public class AfreeBotService extends AccessibilityService {
                     ultraSame = 0;
                     if (act == TextRules.ULTRA_RESWIPE) {
                         ultraReswipes++;
-                        log("Ultra : la vidéo n'a pas changé, nouveau défilement (" + ultraReswipes + "/" + TextRules.ULTRA_MAX_RESWIPES + ")");
+                        stuckSwipes++;
+                        swipeLevel = TextRules.swipeLevelFor(stuckSwipes);       // v1.10.10 : chaque nouvel essai est plus appuye
+                        log("Ultra : la vidéo n'a pas changé, nouveau défilement renforcé niveau " + swipeLevel
+                                + " (" + ultraReswipes + "/" + TextRules.ULTRA_MAX_RESWIPES + ")");
                         phase = PH_SWIPE;
                         return 60;
                     }
                     ultraReswipes = 0;
                     ultraTapped = false;                // abandon : la logique habituelle du fil (fil bloque -> actualisation) reprend
+                    ultraStuck = true;                  // v1.10.10 : mais cette video-la n'est JAMAIS retouchee tant qu'elle reste a l'ecran
+                    log("Ultra : la vidéo ne bouge pas, elle ne sera pas retouchée (défilement renforcé)");
                 } else {
                     ultraSame = 0;
                     ultraReswipes = 0;
@@ -974,6 +989,20 @@ public class AfreeBotService extends AccessibilityService {
             if (lastKind != TextRules.KIND_VIDEO) return stepNoVideo();
             noVideoStreak = 0;
             adBackTried = false;
+            if (ultraStuck && !ultraOn()) ultraStuck = false;      // autre mode (Video / Chaine) ou Ultra coupe : plus de regle « video bloquee »
+            if (ultraStuck) {
+                if (TextRules.ultraVideoChanged(signatureOf(scr), ultraLastSig, fp, prevFp)) {
+                    ultraStuck = false;                 // une autre video est la : retour au fonctionnement normal
+                    stuckSwipes = 0;
+                    swipeLevel = 0;
+                    log("Ultra : la vidéo défile de nouveau");
+                } else {
+                    return stuckSwipe();                // meme video : pas de 2e appui, on defile plus fort
+                }
+            } else if (stuckSwipes != 0 || swipeLevel != 0) {
+                stuckSwipes = 0;
+                swipeLevel = 0;
+            }
             captureVideoIdentity(scr);
             tasksMask = TextRules.planTasks(prefs.taskLike(), prefs.taskFollow(), prefs.taskComment(),
                     prefs.taskRandom(), rnd);
@@ -1083,6 +1112,34 @@ public class AfreeBotService extends AccessibilityService {
             forceTaps = 0;
             log("J'aime confirmé : retour au fonctionnement normal");
         }
+    }
+
+    /**
+     * v1.10.10 : la derniere video touchee est restee a l'ecran (le defilement n'a rien fait). Jamais un 2e appui sur le ❤ :
+     * on defile de plus en plus fort (long et lent, tres lent, action d'accessibilite) puis on actualise le fil.
+     */
+    private long stuckSwipe() {
+        stuckSwipes++;
+        planned = false;
+        tasksMask = 0;
+        if (TextRules.stuckShouldRefresh(stuckSwipes)) {
+            log("Ultra : la vidéo reste à l'écran après " + stuckSwipes + " défilements : on actualise le fil");
+            stuckSwipes = 0;
+            swipeLevel = 0;
+            ultraStuck = false;
+            phase = PH_REFRESH;
+            return 250;
+        }
+        swipeLevel = TextRules.swipeLevelFor(stuckSwipes);
+        setStatus(Lang.t("La vidéo ne défile pas : défilement renforcé", "Video not scrolling: stronger scroll") + " (" + stuckSwipes + ")");
+        phase = PH_SWIPE;
+        return 60;
+    }
+
+    /** Niveau de defilement a employer : le plus haut des signaux « la video ne bouge pas » (0 = geste habituel). */
+    private int curSwipeLevel() {
+        int noVid = lastKind == TextRules.KIND_AD ? 0 : Math.min(3, noVideoStreak);      // une publicite se passe comme avant
+        return Math.max(swipeLevel, Math.max(Math.min(3, sameFp), noVid));
     }
 
     private long stepNoVideo() {
@@ -2218,6 +2275,7 @@ public class AfreeBotService extends AccessibilityService {
         phase = PH_LIKE;
         long settle = ultraOn() ? TextRules.ultraSettleMs(prefs.ultraSpeed()) + rnd.nextInt(40)
                 : prefs.fastMode() ? 220 + rnd.nextInt(110) : 1200 + rnd.nextInt(600);
+        if (curSwipeLevel() > 0) settle += 300;                  // v1.10.10 : geste renforce : on laisse le temps a la video de changer
         noVideoRescans = 0;
         int pe = prefs.pauseEvery();
         if (pe > 0 && sessionSwipes % pe == 0) {
@@ -4424,6 +4482,12 @@ public class AfreeBotService extends AccessibilityService {
     }
 
     private boolean swipeUp() {
+        final int lvl = curSwipeLevel();                 // v1.10.10 : 0 = geste habituel (inchange)
+        if (lvl >= 3 && (++stuckAlt & 1) == 1 && scrollByAction()) {      // 1 fois sur 2 : action d'accessibilite sans geste
+            gestureFails = 0;
+            log("Défilement renforcé niveau 3 : action d'accessibilité");
+            return true;
+        }
         if (gestureRefuseStreak >= 2 && (++fallbackSwipes % 15) != 0) {      // gestes inutilisables : defilement par action d'accessibilite
             if (scrollByAction()) {
                 gestureFails = 0;
@@ -4445,11 +4509,14 @@ public class AfreeBotService extends AccessibilityService {
         float x0 = st[0];
         float x1 = x0 + w * (rnd.nextFloat() * 0.06f - 0.03f);
         float y0 = st[1];
-        float y1 = h * (0.26f + rnd.nextFloat() * 0.06f);
+        float y1 = h * TextRules.swipeEndY(lvl, rnd.nextFloat());
         Path p = new Path();
         p.moveTo(x0, y0);
         p.lineTo(x1, y1);
-        return gesture(p, ultraOn() ? 90 + rnd.nextInt(40) : prefs.fastMode() ? 110 + rnd.nextInt(70) : 220 + rnd.nextInt(180));
+        int normalMs = ultraOn() ? 90 + rnd.nextInt(40) : prefs.fastMode() ? 110 + rnd.nextInt(70) : 220 + rnd.nextInt(180);
+        int ms = TextRules.swipeMs(lvl, normalMs, rnd.nextInt(100));
+        if (lvl > 0) log("Défilement renforcé niveau " + lvl + " (" + ms + " ms)");
+        return gesture(p, ms);
     }
 
     private boolean gesture(Path p, long durationMs) {

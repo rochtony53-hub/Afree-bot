@@ -352,9 +352,36 @@ final class TextRules {
 
     /** Video inchangee apres le defilement : attendre, redefiler (jamais un 2e appui sur la meme video), puis laisser la logique du fil. */
     static int ultraSameAction(int sameReads, int reswipes) {
-        if (sameReads <= ULTRA_SAME_READS) return ULTRA_WAIT;
+        // v1.10.10 : attente complete avant le 1er defilement refait, puis moitie moins (on insiste, on n'attend pas)
+        int limit = reswipes == 0 ? ULTRA_SAME_READS : ULTRA_SAME_READS / 2;
+        if (sameReads <= limit) return ULTRA_WAIT;
         return reswipes < ULTRA_MAX_RESWIPES ? ULTRA_RESWIPE : ULTRA_GIVEUP;
     }
+
+    // ---- v1.10.10 : la video ne defile pas (telephone lent) -> defilement renforce, jamais un 2e appui sur la meme video ----
+    /** Defilements renforces de suite sans nouvelle video avant d'actualiser le fil (bouton ↻). */
+    static final int STUCK_REFRESH_AFTER = 6;
+
+    /** Niveau du defilement selon le nombre d'echecs de suite : 0 habituel, 1 long et lent, 2 tres lent, 3 action d'accessibilite. */
+    static int swipeLevelFor(int stuck) { return stuck <= 0 ? 0 : Math.min(3, stuck); }
+
+    /** Duree du geste (ms). rnd = 0..99. Niveau 0 : la duree habituelle donnee par l'appelant, inchangee. */
+    static int swipeMs(int level, int normalMs, int rnd) {
+        int r = Math.max(0, Math.min(99, rnd));
+        if (level <= 0) return normalMs;
+        if (level == 1) return 300 + r;                  // 300-399 ms
+        return 520 + r * 3 / 2;                          // 520-668 ms
+    }
+
+    /** Arrivee du balayage, en fraction de la hauteur (0 = haut). rnd01 = 0..1. Niveau 0 : 0,26-0,32, comme avant. */
+    static float swipeEndY(int level, float rnd01) {
+        float r = Math.max(0f, Math.min(1f, rnd01));
+        if (level <= 0) return 0.26f + r * 0.06f;
+        if (level == 1) return 0.20f + r * 0.05f;
+        return 0.15f + r * 0.05f;
+    }
+
+    static boolean stuckShouldRefresh(int stuck) { return stuck >= STUCK_REFRESH_AFTER; }
 
     /** Ultra (Rapide / Sur) : le coeur est-il deja orange ? Illisible ou ambigu = on appuie quand meme (le j'aime reste prioritaire). */
     // ---- v1.10.9 : garde-fou « toujours liker » : N videos de suite sans aucun appui = lecture suspecte -> on appuie quand meme ----

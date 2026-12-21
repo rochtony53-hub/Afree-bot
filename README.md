@@ -445,6 +445,16 @@ adaptative (Android 8+), ronde, et monochrome (icônes thématiques Android 13+)
 - Mots de bouton ajoutés : favori, favorite, curtir, gefällt, mag ich, mi piace.
 - Le journal indique « Aucun appui sur N vidéos… mode toujours liker » et « J'aime confirmé : retour au fonctionnement normal ».
 
+## v1.10.10 : la vidéo ne défile pas → défilement renforcé, jamais un 2e appui
+Constat (vidéo d'un téléphone Redmi Note 7 Pro, Android 10, stockage presque plein) : après un ❤, le défilement ne fait pas avancer la vidéo ; le bot restait sur la même vidéo et la retouchait.
+- **Jamais un 2e appui sur la même vidéo** : si, après le ❤ et 2 défilements refaits, la vidéo est toujours là (même pseudo + légende), elle est marquée « bloquée » et n'est plus touchée tant qu'elle reste à l'écran. Un écran illisible ne vaut plus « la vidéo a changé ».
+- **Défilement de plus en plus appuyé** à chaque échec : niveau 1 = geste long et lent (300-400 ms, jusqu'à 20 % de la hauteur) ; niveau 2 = très lent (520-670 ms) ; niveau 3 = action d'accessibilité « défiler » (1 fois sur 2) en alternance avec le geste très lent ; puis, après 6 essais, bouton ↻ (actualiser le fil). Une pause de 300 ms de plus après chaque geste renforcé.
+- Après le 1er défilement refait, l'attente est réduite de moitié (on insiste au lieu d'attendre).
+- Les écrans « sans vidéo reconnue » (hors publicité) utilisent aussi le défilement renforcé : 1er écran → niveau 1, 2e → niveau 2, 3e → niveau 3, 4e → actualisation (règle existante).
+- **Rien ne change quand le défilement marche** : le geste habituel (90-130 ms en Ultra) reste le même ; le niveau revient à 0 dès qu'une autre vidéo apparaît.
+- Le journal indique « Défilement renforcé niveau N (X ms) », « la vidéo ne bouge pas, elle ne sera pas retouchée » et « la vidéo défile de nouveau ».
+- Limite : non testé sur un vrai téléphone. Si le problème continue : Réglages → « Dump de l'écran » pendant que la vidéo reste bloquée, puis « Partager le dernier dump » et copier le Journal.
+
 ## Build et signature
 
 - Push sur `main` → GitHub Actions construit `AfreeBot.apk`.
