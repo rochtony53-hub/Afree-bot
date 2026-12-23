@@ -455,6 +455,9 @@ Constat (vidéo d'un téléphone Redmi Note 7 Pro, Android 10, stockage presque 
 - Le journal indique « Défilement renforcé niveau N (X ms) », « la vidéo ne bouge pas, elle ne sera pas retouchée » et « la vidéo défile de nouveau ».
 - Limite : non testé sur un vrai téléphone. Si le problème continue : Réglages → « Dump de l'écran » pendant que la vidéo reste bloquée, puis « Partager le dernier dump » et copier le Journal.
 
+## v1.10.14 : nouveau numéro WhatsApp
+- Le bouton **WhatsApp** (et le texte du numéro dans la carte Licence) utilise désormais **+261386610309** (https://wa.me/261386610309) à la place de l'ancien +261322064574. Telegram est inchangé. Rien d'autre n'est modifié.
+
 ## v1.10.13 : thème clair façon AFree (plat, sans lueur), logo fixe et plus petit
 Demande : même allure que l'application AFree (capture), logo qui ne bouge plus et plus petit, plus de lueurs qui s'étalent.
 - **Logo fixe** : l'animation de flottement du robot est supprimée (thèmes clair et sombre) ; le logo passe de 72 à 44 dp, le titre de 30 à 22 sp (thème clair).
