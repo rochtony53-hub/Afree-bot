@@ -554,6 +554,19 @@ public class RulesTest {
         for (long ms = 0; ms < 1200; ms += 100)
             noEarly &= TextRules.commentDecision(false, true, ms, 1) != TextRules.C_CONFIRM && TextRules.commentDecision(true, true, ms, 1) != TextRules.C_CONFIRM;
         check("C5: jamais de confirmation avant 1,2 s apres l'appui", noEarly);
+        // v1.10.13 : libelles « deja aime »
+        check("L1: Unlike / Liked / Aime / Je n'aime plus = deja aime",
+                TextRules.looksLikedLabel("unlike", "") && TextRules.looksLikedLabel("liked", "") && TextRules.looksLikedLabel("aim\u00e9", "")
+                && TextRules.looksLikedLabel("je n'aime plus", "") && TextRules.looksLikedLabel("", "d\u00e9j\u00e0 aim\u00e9") && TextRules.looksLikedLabel("remove like", ""));
+        check("L2: J'aime / Like / Cœur (non aime) ne sont PAS « deja aime »",
+                !TextRules.looksLikedLabel("j'aime", "") && !TextRules.looksLikedLabel("like", "") && !TextRules.looksLikedLabel("c\u0153ur", "") && !TextRules.looksLikedLabel("", ""));
+        check("L3: Dislike, Commentaires, Partager, « Aime par X » ne sont pas le bouton aime",
+                !TextRules.looksLikedLabel("dislike", "") && !TextRules.looksLikedLabel("liked comments", "") && !TextRules.looksLikedLabel("partager", "")
+                && !TextRules.looksLikedLabel("aim\u00e9 par marie et 12 autres personnes qui aiment", "") && !TextRules.looksLikedLabel("liked by marie", ""));
+        check("L4: un long texte de legende n'est jamais pris pour le bouton", !TextRules.looksLikedLabel("cette video m'a vraiment aim\u00e9e merci beaucoup a tous", ""));
+        check("L5: le libelle « Unlike » n'est PAS un bouton j'aime a toucher (avant : perdu puis 1re icone touchee)",
+                !TextRules.looksLikeLikeButton("unlike", "") && TextRules.looksLikedLabel("unlike", ""));
+        check("L6: bouton deja aime (via libelle) => ultra saute, meme sans memoire", TextRules.ultraSkipReason(true, false, true) == TextRules.SKIP_CHECKED);
         System.out.println("Regles : " + total + " verifications, " + fails + " echec(s)");
         System.exit(fails == 0 ? 0 : 1);
     }

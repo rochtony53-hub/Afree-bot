@@ -116,6 +116,7 @@ final class GxViews {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF oval = new RectF();
         private boolean on;
+        private boolean flat;
 
         PowerButton(Context c) {
             super(c);
@@ -128,6 +129,12 @@ final class GxViews {
                 on = v;
                 invalidate();
             }
+        }
+
+        /** Style plat (theme clair) : disque uni orange/vert, symbole blanc, ni halo ni ondes. */
+        void setFlat(boolean v) {
+            flat = v;
+            invalidate();
         }
 
         @Override
@@ -153,6 +160,26 @@ final class GxViews {
             float big = Math.min(w, h) / 2f;
             float r = big * 0.60f * (isPressed() ? 0.96f : 1f);
             int col = on ? ON_COLOR : OFF_COLOR;
+
+            if (flat) {
+                int fc = on ? 0xFF16A34A : 0xFFF97316;
+                float fr = big * 0.80f * (isPressed() ? 0.96f : 1f);
+                p.setStyle(Paint.Style.FILL);
+                p.setShader(null);
+                p.setColor(fc);
+                cv.drawCircle(cx, cy, fr, p);
+                float fi = fr * 0.38f;
+                float fo = fr * 0.05f;
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(fr * 0.12f);
+                p.setStrokeCap(Paint.Cap.ROUND);
+                p.setColor(0xFFFFFFFF);
+                oval.set(cx - fi, cy - fi + fo, cx + fi, cy + fi + fo);
+                cv.drawArc(oval, -60f, 300f, false, p);
+                cv.drawLine(cx, cy - fi * 1.12f + fo, cx, cy - fi * 0.10f + fo, p);
+                p.setStrokeCap(Paint.Cap.BUTT);
+                return;
+            }
 
             // halo lumineux
             p.setStyle(Paint.Style.FILL);
@@ -205,11 +232,18 @@ final class GxViews {
     static final class GearButton extends View {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF tooth = new RectF();
+        private boolean flat;
 
         GearButton(Context c) {
             super(c);
             setClickable(true);
             setFocusable(true);
+        }
+
+        /** Style plat (theme clair) : disque orange uni, engrenage blanc. */
+        void setFlat(boolean v) {
+            flat = v;
+            invalidate();
         }
 
         @Override
@@ -227,17 +261,19 @@ final class GxViews {
             float rr = big * (isPressed() ? 0.94f : 1f);
 
             p.setStyle(Paint.Style.FILL);
-            p.setColor(0xF2081025);
+            p.setColor(flat ? 0xFFF97316 : 0xF2081025);
             cv.drawCircle(cx, cy, rr, p);
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(2f * dens);
-            p.setColor(0xFF19C8FF);
-            cv.drawCircle(cx, cy, rr, p);
+            if (!flat) {
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(2f * dens);
+                p.setColor(0xFF19C8FF);
+                cv.drawCircle(cx, cy, rr, p);
+            }
 
             // engrenage : disque + 8 dents + trou central
             float body = rr * 0.40f;
             p.setStyle(Paint.Style.FILL);
-            p.setColor(0xFFEAF2FF);
+            p.setColor(flat ? 0xFFFFFFFF : 0xFFEAF2FF);
             cv.drawCircle(cx, cy, body, p);
             float tw = rr * 0.22f;
             for (int i = 0; i < 8; i++) {
@@ -247,7 +283,7 @@ final class GxViews {
                 cv.drawRoundRect(tooth, dens, dens, p);
                 cv.restore();
             }
-            p.setColor(0xFF081025);
+            p.setColor(flat ? 0xFFF97316 : 0xFF081025);
             cv.drawCircle(cx, cy, rr * 0.17f, p);
         }
     }

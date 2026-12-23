@@ -455,6 +455,17 @@ Constat (vidéo d'un téléphone Redmi Note 7 Pro, Android 10, stockage presque 
 - Le journal indique « Défilement renforcé niveau N (X ms) », « la vidéo ne bouge pas, elle ne sera pas retouchée » et « la vidéo défile de nouveau ».
 - Limite : non testé sur un vrai téléphone. Si le problème continue : Réglages → « Dump de l'écran » pendant que la vidéo reste bloquée, puis « Partager le dernier dump » et copier le Journal.
 
+## v1.10.13 : thème clair façon AFree (plat, sans lueur), logo fixe et plus petit
+Demande : même allure que l'application AFree (capture), logo qui ne bouge plus et plus petit, plus de lueurs qui s'étalent.
+- **Logo fixe** : l'animation de flottement du robot est supprimée (thèmes clair et sombre) ; le logo passe de 72 à 44 dp, le titre de 30 à 22 sp (thème clair).
+- **Thème clair façon AFree** : fond gris-bleu clair (#F6F7FB), panneaux pêche (#FDE9D8) à coins arrondis et bordure fine, champs blancs, texte presque noir (#111827), accent ORANGE (#F97316) ; boutons pleins orange unis, sans dégradé. Les coins « coupés » (style gamer) deviennent des coins arrondis en thème clair.
+- **Aucune lueur en thème clair** : plus d'ombre de lueur sous le titre, les chiffres des statistiques et les boutons ; le gros bouton power est un disque plein orange (vert quand la tâche tourne) avec symbole blanc, sans halo ni ondes (170 dp au lieu de 220) ; le bouton Paramètres est un disque orange avec engrenage blanc.
+- Le thème sombre d'origine reste identique (hors logo fixe), choisissable dans Paramètres > Thème.
+- **Détection « déjà aimé » renforcée (tous les Android)** : le bot ne touche jamais un ❤ déjà donné. Signes lus sur le bouton : (1) coché ; (2) libellé « Unlike / Liked / Aimé / Je n'aime plus / Déjà aimé / Retirer le j'aime » (AVANT, un tel libellé faisait « perdre » le bouton et le bot touchait alors la 1re icône de la colonne de droite, donc le ❤ : il retirait le j'aime) ; (3) bouton « sélectionné » (pris en compte seulement après avoir vu le ❤ non sélectionné au moins une fois, pour éviter un faux « déjà aimé » permanent) ; en plus de la mémoire des vidéos déjà aimées (si « éviter les doublons ») et de la couleur du cœur (Android 11+). Valable en Ultra, en mode normal et en éclair (contrôle). Le journal écrit la raison.
+- **Journal « Cœur lu »** : au début de chaque session, 4 lignes montrent ce que le téléphone expose du ❤ (coché / sélectionné / libellé). Utile si un téléphone (Android 10) n'expose rien : envoyer ces lignes.
+- Limite : sur Android 10, si AFree n'expose AUCUN état du ❤ (ni coché, ni sélectionné, ni libellé), un j'aime donné à la main avant le bot ne peut pas être reconnu (seule la mémoire du bot protège).
+- Les règles de suivre, commentaire et défilement ne sont pas modifiées. Non testé sur un vrai téléphone.
+
 ## v1.10.12 : défilement plein, commentaire confirmé, HUD noir et vif, thème clair orange
 - **Défilement beaucoup plus long** : le doigt part vers 84-87 % de la hauteur et monte jusqu'à 10-14 % (≈ 73 % de la hauteur, avant ≈ 45 %). Plus de la moitié de la page : la vidéo « prend » même si le téléphone est lent ou perd la vitesse du geste (avant, elle bougeait un peu puis revenait). Durée un peu plus longue pour garder la même vitesse du doigt (Ultra 160-209 ms). Renforcé : 6,5-9,5 % puis 3,5-6,5 % de la hauteur, zone de départ différente à chaque niveau.
 - **Réaction plus rapide** : si la vidéo ne change pas, on redéfile après ≈ 9 lectures (≈ 1,1 s) au lieu de 12.

@@ -83,7 +83,7 @@ public class MainActivity extends Activity {
     private TextView tvAccessHome;
     private View licenseCardView;
     private View settingsPanel;
-    private View fab;
+    private GxViews.GearButton fab;
     private CheckBox cbCoord;
     private CheckBox cbFast;
     private CheckBox cbDedupe;
@@ -115,7 +115,6 @@ public class MainActivity extends Activity {
     private static final String TELEGRAM_USER = "afreebotelegram";
     /** Rouvrir le panneau Parametres apres le rechargement de l'ecran (changement de langue). */
     private static boolean reopenSettings = false;
-    private ObjectAnimator floatAnim;
     private int toggleState = -1;     // -1 = pas encore stylise, 0 = inactif, 1 = en cours
     private int pillColor = 0;
     private final Map<String, EditText> fields = new LinkedHashMap<>();
@@ -199,32 +198,12 @@ public class MainActivity extends Activity {
         maybeShowRestrictedHelp();
         ui.removeCallbacks(refresher);
         ui.postDelayed(refresher, 1000);
-        startFloat();
     }
 
     @Override
     protected void onPause() {
         super.onPause();
         ui.removeCallbacks(refresher);
-        stopFloat();
-    }
-
-    /** Petit mouvement de flottement du robot (s'arrete quand l'ecran n'est plus visible). */
-    private void startFloat() {
-        if (logo == null) return;
-        if (floatAnim == null) {
-            floatAnim = ObjectAnimator.ofFloat(logo, View.TRANSLATION_Y, 0f, -dp(4));
-            floatAnim.setDuration(1400);
-            floatAnim.setRepeatCount(ValueAnimator.INFINITE);
-            floatAnim.setRepeatMode(ValueAnimator.REVERSE);
-            floatAnim.setInterpolator(new AccelerateDecelerateInterpolator());
-        }
-        if (!floatAnim.isStarted()) floatAnim.start();
-    }
-
-    private void stopFloat() {
-        if (floatAnim != null) floatAnim.cancel();
-        if (logo != null) logo.setTranslationY(0f);
     }
 
     // =====================================================================
@@ -268,6 +247,7 @@ public class MainActivity extends Activity {
         settingsPanel.setVisibility(View.GONE);
         frame.addView(settingsPanel, new FrameLayout.LayoutParams(MATCH, MATCH));
         fab = new GxViews.GearButton(this);
+        fab.setFlat(light);
         fab.setContentDescription(t("Paramètres", "Settings"));
         fab.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { openSettings(); }
@@ -319,11 +299,12 @@ public class MainActivity extends Activity {
 
         // ---- Gros bouton power ----
         power = new GxViews.PowerButton(this);
+        power.setFlat(light);
         power.setContentDescription(t("Activer ou désactiver la tâche", "Turn the task on or off"));
         power.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { onToggle(); }
         });
-        LinearLayout.LayoutParams pw = new LinearLayout.LayoutParams(dp(220), dp(220));
+        LinearLayout.LayoutParams pw = new LinearLayout.LayoutParams(dp(light ? 170 : 220), dp(light ? 170 : 220));
         pw.gravity = Gravity.CENTER_HORIZONTAL;
         pw.topMargin = dp(4);
         root.addView(power, pw);
@@ -409,7 +390,8 @@ public class MainActivity extends Activity {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(8), dp(10), dp(16), dp(10));
-        bar.setBackground(new GxViews.CutDrawable(c(R.color.card), c(R.color.card), c(R.color.border), dp(1), 0f));
+        bar.setBackground(light ? (Drawable) rounded(c(R.color.card), 0, c(R.color.border), 1)
+                : new GxViews.CutDrawable(c(R.color.card), c(R.color.card), c(R.color.border), dp(1), 0f));
         TextView back = text("‹", 34, R.color.cyan, true);
         back.setGravity(Gravity.CENTER);
         back.setContentDescription(t("Retour", "Back"));
@@ -419,7 +401,7 @@ public class MainActivity extends Activity {
         bar.addView(back, new LinearLayout.LayoutParams(dp(52), dp(44)));
         TextView ttl = text(t("PARAMÈTRES", "SETTINGS"), 20, R.color.text, true);
         ttl.setLetterSpacing(0.16f);
-        ttl.setShadowLayer(dp(8), 0, 0, c(R.color.cyan));
+        if (!light) ttl.setShadowLayer(dp(8), 0, 0, c(R.color.cyan));
         bar.addView(ttl, new LinearLayout.LayoutParams(0, WRAP, 1f));
         col.addView(bar, new LinearLayout.LayoutParams(MATCH, WRAP));
 
@@ -1020,13 +1002,13 @@ public class MainActivity extends Activity {
         logo.setImageResource(R.drawable.robot_logo);
         logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
         logo.setContentDescription(t("Robot AfreeBot", "AfreeBot robot"));
-        row.addView(logo, new LinearLayout.LayoutParams(dp(72), dp(72)));
+        row.addView(logo, new LinearLayout.LayoutParams(dp(44), dp(44)));
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        TextView title = text("AFREEBOT", 30, R.color.text, true);
+        TextView title = text("AFREEBOT", light ? 22 : 30, R.color.text, true);
         title.setLetterSpacing(0.16f);
-        title.setShadowLayer(dp(12), 0, 0, c(R.color.cyan));
+        if (!light) title.setShadowLayer(dp(12), 0, 0, c(R.color.cyan));
         TextView sub = text(t("J'AIME · SUIVRE · COMMENTAIRES · AUTO ", "LIKE · FOLLOW · COMMENTS · AUTO ") + versionName().toUpperCase(Locale.ROOT),
                 11, R.color.cyan, true);
         sub.setLetterSpacing(0.12f);
@@ -1214,10 +1196,12 @@ public class MainActivity extends Activity {
 
     /** Forme gamer a coins coupes (haut-gauche / bas-droit). */
     private Drawable cut(int fill, int strokeColor, int strokeDp, int cutDp) {
+        if (light) return rounded(fill, flatRadius(cutDp), strokeColor, strokeDp);
         return new GxViews.CutDrawable(fill, fill, strokeColor, dp(strokeDp), dp(cutDp));
     }
 
     private Drawable cutGradient(int from, int to, int cutDp) {
+        if (light) return rounded(from, flatRadius(cutDp), 0, 0);
         return new GxViews.CutDrawable(from, to, 0, 0f, dp(cutDp));
     }
 
@@ -1227,13 +1211,20 @@ public class MainActivity extends Activity {
         return g;
     }
 
+    /** Theme clair : coins arrondis (style AFree) a la place des coins coupes. */
+    private static int flatRadius(int cutDp) {
+        return cutDp >= 16 ? 18 : 12;
+    }
+
     private Drawable ripple(Drawable content, int radiusDp) {
-        Drawable mask = new GxViews.CutDrawable(0xFFFFFFFF, 0xFFFFFFFF, 0, 0f, dp(10));
+        Drawable mask = light ? rounded(0xFFFFFFFF, flatRadius(radiusDp), 0, 0)
+                : new GxViews.CutDrawable(0xFFFFFFFF, 0xFFFFFFFF, 0, 0f, dp(10));
         return new RippleDrawable(ColorStateList.valueOf(light ? 0x33000000 : 0x33FFFFFF), content, mask);
     }
 
     /** Lueur coloree sous une vue (Android 9+ pour la couleur, ombre simple avant). */
     private void glow(View v, int color) {
+        if (light) return; // theme clair : plat, aucune lueur
         v.setElevation(dp(6));
         if (Build.VERSION.SDK_INT >= 28) {
             v.setOutlineSpotShadowColor(color);
@@ -1281,7 +1272,7 @@ public class MainActivity extends Activity {
         t.setPadding(dp(6), dp(12), dp(6), dp(10));
         TextView v = text("0", 22, accentRes, true);
         v.setGravity(Gravity.CENTER);
-        v.setShadowLayer(dp(6), 0, 0, c(accentRes));
+        if (!light) v.setShadowLayer(dp(6), 0, 0, c(accentRes));
         TextView cap = text(caption, 11, R.color.muted, false);
         cap.setGravity(Gravity.CENTER);
         t.addView(v, new LinearLayout.LayoutParams(MATCH, WRAP));
@@ -1312,7 +1303,8 @@ public class MainActivity extends Activity {
     private Button primaryButton(String label, int fromRes, int toRes, View.OnClickListener l) {
         Button b = baseButton(label, l);
         b.setTextColor(c(R.color.ink));
-        b.setBackground(ripple(cutGradient(c(fromRes), c(toRes), 10), 10));
+        // Theme clair : bouton plein ORANGE uni (comme AFree), sans degrade ni lueur.
+        b.setBackground(ripple(light ? cutGradient(0xFFF97316, 0xFFF97316, 10) : cutGradient(c(fromRes), c(toRes), 10), 10));
         glow(b, c(fromRes));
         return b;
     }

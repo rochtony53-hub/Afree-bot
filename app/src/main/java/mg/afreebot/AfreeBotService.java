@@ -446,7 +446,7 @@ public class AfreeBotService extends AccessibilityService {
         forceTaps = 0;
         sessionUnverified = 0;
         sessionTurbo = 0;
-        sessionUltra = 0;
+        sessionUltra = 0; heartLogN = 0;
         ultraWait = 0;
         ultraFail = 0;
         ultraKey = 0L;
@@ -1271,6 +1271,11 @@ public class AfreeBotService extends AccessibilityService {
         }
         ultraWait = 0;
         long sig = signatureOf(scr);
+        if (heartLogN < 4 && t.node != null) {             // v1.10.13 : ce que le telephone expose du coeur (aide a regler la detection)
+            heartLogN++;
+            log("Cœur lu : " + t.node.info + " coché=" + t.node.checked + " cochable=" + t.node.checkable
+                    + " sélectionné=" + t.node.selected + " libellé-aimé=" + likedLabelHit + " → " + (t.liked ? "DÉJÀ AIMÉ" : "pas aimé"));
+        }
         if (ultraVerify != 0) return ultraVerifyStep(t, hp, sig);
         long key = sig * 31L + hp[0] * 1009L + hp[1];
         boolean stable = key == ultraKey;
@@ -1284,19 +1289,19 @@ public class AfreeBotService extends AccessibilityService {
         boolean repeat = sig != 0L && prefs.hasSeen(sig);
         // v1.10.11 : JAMAIS d'appui sur un coeur deja donne (un appui le retirerait). Valable sur tous les Android et toutes les vitesses :
         // bouton accessible coche, ou video deja aimee par le bot (memoire ; Android 10 ne peut pas lire la couleur du coeur).
-        int skipWhy = TextRules.ultraSkipReason(t.node != null && t.node.checked, repeat, prefs.dedupe());
+        int skipWhy = TextRules.ultraSkipReason(t.liked, repeat, prefs.dedupe());
         if (skipWhy != TextRules.SKIP_NONE) {
             releaseTargets(t);
             return ultraAlreadyLiked(sig, -1f, skipWhy == TextRules.SKIP_CHECKED
-                    ? Lang.t("bouton coché", "button checked") : Lang.t("déjà aimée par le bot (mémoire)", "already liked by the bot (memory)"));
+                    ? t.likedWhy : Lang.t("déjà aimée par le bot (mémoire)", "already liked by the bot (memory)"));
         }
         // Rapide / Sur : on LIT le coeur (capture rapide, sans bloquer) pour ne pas retirer un j'aime deja pose ; Max reste aveugle.
         // Coeur illisible / ambigu / capture indisponible : on appuie quand meme (le j'aime reste prioritaire).
         if (prefs.ultraLook() && prefs.ultraSpeed() != 0 && canProbe()) {
             long nowL = SystemClock.uptimeMillis();
-            if (t.node != null && t.node.checked) {
+            if (t.liked) {
                 releaseTargets(t);
-                return ultraAlreadyLiked(sig, -1f, Lang.t("bouton coché", "button checked"));
+                return ultraAlreadyLiked(sig, -1f, t.likedWhy);
             }
             if (probeState == 2 && probeSig != sig) probeState = 0;             // resultat d'une autre video : on ignore
             if (probeState == 1) {
@@ -1655,7 +1660,7 @@ public class AfreeBotService extends AccessibilityService {
                 blindY = t.node.bounds.centerY();
             }
             blindN = 0;
-            blindVerify = !(t.node != null && t.node.checked);             // coeur deja orange : cet appui ne prouve rien
+            blindVerify = !t.liked;             // coeur deja orange : cet appui ne prouve rien
             blindStage = 0;
             return 10;
         } finally {
@@ -1889,10 +1894,10 @@ public class AfreeBotService extends AccessibilityService {
             return true;
         }
         Targets t = findTargets(root);
-        if (t.node != null && t.node.checked) {
+        if (t.liked) {
             if (outcome != 1) outcome = 2;
             if (sig != 0L) prefs.markSeen(sig);
-            log("Déjà aimé : on ne touche pas " + t.node.info);
+            log("Déjà aimé [" + t.likedWhy + "] : on ne touche pas " + (t.node != null ? t.node.info : ""));
             releaseTargets(t);
             return true;
         }
@@ -1941,13 +1946,29 @@ public class AfreeBotService extends AccessibilityService {
         Found node;      // bouton trouve par description / identifiant
         Found struct;    // 1re icone cliquable de la colonne de droite
         int[] sc;
+        boolean liked;   // v1.10.13 : le coeur est deja actif (coche, selectionne ou libelle « Unlike / Aime / Je n'aime plus »)
+        String likedWhy = "";
     }
+
+    private int heartLogN;              // v1.10.13 : lignes de journal « Cœur lu » deja ecrites (4 au plus par session)
+    private boolean likedLabelHit;      // v1.10.13 : un libelle « deja aime » a ete vu dans la colonne de droite (rempli par likeMatcher)
+    private boolean selectedSeenOff;    // v1.10.13 : on a deja vu le coeur NON selectionne : « selectionne » veut donc bien dire « aime »
 
     private Targets findTargets(AccessibilityNodeInfo root) {
         Targets t = new Targets();
         t.sc = screen();
+        likedLabelHit = false;
         t.node = find(root, likeMatcher(t.sc[0], t.sc[1], prefs.likeIdPart()));
         if (t.node == null) t.struct = find(root, columnMatcher(t.sc[0], t.sc[1]));
+        // v1.10.13 : detection renforcee d'un j'aime DEJA donne (un 2e appui le retirerait). Trois signes, sur tous les Android :
+        // (1) bouton coche, (2) libelle du bouton « Unlike / Liked / Aime / Je n'aime plus… » (avant, ce libelle faisait perdre le bouton
+        // et le bot touchait alors la 1re icone de la colonne = le coeur), (3) bouton « selectionne » (seulement si on l'a deja vu non selectionne).
+        if (t.node != null && t.node.checked) { t.liked = true; t.likedWhy = Lang.t("bouton coché", "button checked"); }
+        else if (likedLabelHit) { t.liked = true; t.likedWhy = Lang.t("libellé « déjà aimé »", "label says already liked"); }
+        else if (t.node != null && !t.node.checkable) {
+            if (t.node.selected && selectedSeenOff) { t.liked = true; t.likedWhy = Lang.t("bouton sélectionné", "button selected"); }
+            else if (!t.node.selected) selectedSeenOff = true;
+        }
         return t;
     }
 
@@ -4086,6 +4107,7 @@ public class AfreeBotService extends AccessibilityService {
         String info = "";
         boolean checked;                   // bouton deja actif (j'aime deja donne)
         boolean checkable;                 // le bouton expose un etat coche / non coche
+        boolean selected;                  // v1.10.13 : etat « selectionne » du bouton (autre facon d'exposer un coeur actif)
         int maxClickW, maxClickH;          // un ancetre cliquable plus grand est ignore
     }
 
@@ -4097,6 +4119,10 @@ public class AfreeBotService extends AccessibilityService {
                         && id.toLowerCase(Locale.ROOT).contains(idPart);
                 String d = TextRules.norm(n.getContentDescription());
                 String t = TextRules.norm(n.getText());
+                if (!idHit && TextRules.looksLikedLabel(d, t) && b.centerX() > screenW * 0.55
+                        && b.centerY() > screenH * 0.20 && b.centerY() < screenH * 0.85) {
+                    likedLabelHit = true;                       // v1.10.13 : coeur deja actif d'apres son libelle
+                }
                 if (!idHit && !TextRules.looksLikeLikeButton(d, t)) return NO_MATCH;
                 int cx = b.centerX();
                 int cy = b.centerY();
@@ -4159,6 +4185,7 @@ public class AfreeBotService extends AccessibilityService {
                     }
                     f.checked = isOn(n) || (clickTarget != null && isOn(clickTarget));
                     f.checkable = n.isCheckable() || (clickTarget != null && clickTarget.isCheckable());
+                    f.selected = n.isSelected() || (clickTarget != null && clickTarget.isSelected());
                     if (clickTarget != null) {
                         // Un grand conteneur cliquable (la video entiere) : cliquer dessus
                         // mettrait la video en pause au lieu d'aimer. On tapera au centre du bouton.

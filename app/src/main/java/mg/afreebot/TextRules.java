@@ -26,6 +26,27 @@ final class TextRules {
             "partag", "share", "follow", "abonn"
     };
 
+    /** Libelles qui disent que le j'aime est DEJA donne (le bouton devient « Unlike », « Aimé », « Je n'aime plus »...). v1.10.13. */
+    private static final String[] LIKED_LABELS = {
+            "unlike", "liked", "already liked", "remove like", "n'aime plus", "j'aime d\u00e9j\u00e0", "d\u00e9j\u00e0 aim\u00e9",
+            "deja aime", "retirer le j'aime", "retirer j'aime", "supprimer le j'aime", "aim\u00e9", "me gusta ya"
+    };
+
+    /** Vrai si le libelle court (description ou texte, normalises) dit que le coeur est deja actif. Pas « dislike », pas un commentaire. */
+    static boolean looksLikedLabel(String desc, String text) {
+        return likedLabel(desc, 40) || likedLabel(text, 24);
+    }
+
+    private static boolean likedLabel(String s, int maxLen) {
+        if (s == null || s.isEmpty() || s.length() > maxLen) return false;
+        if (s.contains("dislike") || s.contains("n'aime pas") || s.contains("comment") || s.contains("partag") || s.contains("share")) return false;
+        if (s.startsWith("aim\u00e9 par") || s.startsWith("liked by")) return false;      // « Aimé par X » : legende, pas le bouton
+        for (String w : LIKED_LABELS) {
+            if (s.contains(w)) return true;
+        }
+        return false;
+    }
+
     /** Normalise : null-safe, apostrophes typographiques, minuscules. */
     static String norm(CharSequence cs) {
         if (cs == null) return "";
