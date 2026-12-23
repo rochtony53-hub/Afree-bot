@@ -463,24 +463,24 @@ public class RulesTest {
         check("S1: niveau 0 = geste habituel", TextRules.swipeLevelFor(0) == 0 && TextRules.swipeLevelFor(-3) == 0);
         check("S2: les niveaux montent puis plafonnent a 3", TextRules.swipeLevelFor(1) == 1 && TextRules.swipeLevelFor(2) == 2
                 && TextRules.swipeLevelFor(3) == 3 && TextRules.swipeLevelFor(9) == 3);
-        check("S3: niveau 0 : duree et arrivee INCHANGEES",
-                TextRules.swipeMs(0, 117, 50) == 117 && Math.abs(TextRules.swipeEndY(0, 0f) - 0.26f) < 1e-6f
-                && Math.abs(TextRules.swipeEndY(0, 1f) - 0.32f) < 1e-6f);
-        check("S4: niveau 1 = long et lent (300-399 ms, arrivee 0,20-0,25)",
+        check("S3: niveau 0 : duree donnee inchangee, arrivee 0,10-0,14 (v1.10.12 : bien plus long qu'avant, 0,26-0,32)",
+                TextRules.swipeMs(0, 117, 50) == 117 && Math.abs(TextRules.swipeEndY(0, 0f) - 0.10f) < 1e-6f
+                && Math.abs(TextRules.swipeEndY(0, 1f) - 0.14f) < 1e-6f && TextRules.swipeEndY(0, 1f) < 0.26f);
+        check("S4: niveau 1 = long et lent (300-399 ms, arrivee 0,065-0,095)",
                 TextRules.swipeMs(1, 117, 0) == 300 && TextRules.swipeMs(1, 117, 99) == 399
-                && TextRules.swipeEndY(1, 0f) >= 0.20f && TextRules.swipeEndY(1, 1f) <= 0.25f + 1e-6f);
-        check("S5: niveaux 2 et 3 = tres lent (520-668 ms, arrivee 0,15-0,20)",
+                && TextRules.swipeEndY(1, 0f) >= 0.065f - 1e-6f && TextRules.swipeEndY(1, 1f) <= 0.095f + 1e-6f);
+        check("S5: niveaux 2 et 3 = tres lent (520-668 ms, arrivee 0,035-0,065)",
                 TextRules.swipeMs(2, 117, 0) == 520 && TextRules.swipeMs(3, 117, 99) == 668
-                && TextRules.swipeEndY(2, 0f) >= 0.15f && TextRules.swipeEndY(3, 1f) <= 0.20f + 1e-6f);
+                && TextRules.swipeEndY(2, 0f) >= 0.035f - 1e-6f && TextRules.swipeEndY(3, 1f) <= 0.065f + 1e-6f);
         boolean slower = true, longer = true;
         for (int lv = 1; lv <= 3; lv++) {
-            slower &= TextRules.swipeMs(lv, 117, 0) > 130;                               // plus lent que le geste Ultra (90-130 ms)
+            slower &= TextRules.swipeMs(lv, 117, 0) > 209;                               // plus lent que le geste Ultra (160-209 ms)
             longer &= TextRules.swipeEndY(lv, 1f) < TextRules.swipeEndY(0, 0f);          // plus long que le geste habituel
         }
         check("S6: chaque niveau renforce est plus lent ET plus long que l'habituel", slower && longer);
         check("S7: valeurs aleatoires hors plage = pas de depassement",
                 TextRules.swipeMs(1, 117, 500) == 399 && TextRules.swipeMs(2, 117, -4) == 520
-                && TextRules.swipeEndY(1, 5f) <= 0.25f + 1e-6f && TextRules.swipeEndY(1, -5f) >= 0.20f);
+                && TextRules.swipeEndY(1, 5f) <= 0.095f + 1e-6f && TextRules.swipeEndY(1, -5f) >= 0.065f - 1e-6f);
         check("S8: on actualise le fil apres 6 defilements renforces",
                 !TextRules.stuckShouldRefresh(TextRules.STUCK_REFRESH_AFTER - 1) && TextRules.stuckShouldRefresh(TextRules.STUCK_REFRESH_AFTER));
         check("S9: apres un 1er defilement refait, on attend moitie moins avant d'insister",
@@ -498,6 +498,62 @@ public class RulesTest {
         }
         check("S11: l'escalade monte 1,2,3,3,3 puis actualise (sans boucle infinie) : " + ladder, ladder.toString().equals("12333") && refreshAt == 6);
 
+        // 15) v1.10.11 : balayage plus long, jamais d'appui sur un coeur deja donne
+        boolean baseOk = true;
+        for (int rq = 0; rq < 1000; rq++) {
+            int bu = TextRules.swipeBaseMs(true, false, rq), bf = TextRules.swipeBaseMs(false, true, rq), bn = TextRules.swipeBaseMs(false, false, rq);
+            baseOk &= bu >= 160 && bu <= 209 && bf >= 190 && bf <= 264 && bn >= 280 && bn <= 469;
+        }
+        check("W1: durees du geste habituel : Ultra 160-209, rapide 190-264, normal 280-469 ms", baseOk);
+        check("W2: le geste habituel (<= 209 ms en Ultra) reste plus rapide que le niveau 1 (>= 300 ms)",
+                TextRules.swipeBaseMs(true, false, 999) < TextRules.swipeMs(1, 0, 0));
+        boolean startOk = true;
+        for (int i = 0; i <= 10; i++) {
+            float sy = TextRules.swipeStartY(i / 10f);
+            startOk &= sy >= 0.84f - 1e-6f && sy <= 0.87f + 1e-6f && (sy - TextRules.swipeEndY(0, 1f)) >= 0.70f;
+        }
+        check("W4: le doigt parcourt au moins 70 % de la hauteur (plus de la moitie de la page : la video « prend »)", startOk);
+        check("W3: depart de zone : niveau 0 = habituel (0), puis 3 zones differentes (centre, gauche, droite)",
+                TextRules.swipeAltX(0) == 0f && TextRules.swipeAltX(1) == 0.50f && TextRules.swipeAltX(2) == 0.30f
+                && TextRules.swipeAltX(3) == 0.62f && TextRules.swipeAltX(7) == 0.62f);
+        check("K1: video deja aimee (outcome 2) ou appui fait (outcome 1) : jamais « suspect »", !TextRules.noTapIsSuspicious(2) && !TextRules.noTapIsSuspicious(1));
+        check("K2: aucune action (outcome 0) : suspect", TextRules.noTapIsSuspicious(0));
+        check("K3: bouton coche -> on ne touche pas, meme si « eviter les doublons » est coupe",
+                TextRules.ultraSkipReason(true, false, false) == TextRules.SKIP_CHECKED
+                && TextRules.ultraSkipReason(true, true, true) == TextRules.SKIP_CHECKED);
+        check("K4: video deja aimee par le bot (memoire) -> on ne touche pas",
+                TextRules.ultraSkipReason(false, true, true) == TextRules.SKIP_MEMORY);
+        check("K5: memoire ignoree si « eviter les doublons » est coupe ; video nouvelle -> on appuie",
+                TextRules.ultraSkipReason(false, true, false) == TextRules.SKIP_NONE
+                && TextRules.ultraSkipReason(false, false, true) == TextRules.SKIP_NONE
+                && TextRules.ultraSkipReason(false, false, false) == TextRules.SKIP_NONE);
+        // fil qui boucle sur des videos deja aimees : 40 videos de suite sans appui VOLONTAIRE -> le mode « toujours liker » ne se declenche jamais
+        int streak = 0;
+        boolean forced = false;
+        for (int i = 0; i < 40; i++) {
+            int outcome = 2;                                                    // « deja aimee »
+            if (TextRules.noTapIsSuspicious(outcome)) streak++;
+            if (TextRules.shouldForceLike(streak)) forced = true;
+        }
+        check("K6: 40 videos deja aimees de suite : aucun appui force (aucun j'aime retire)", !forced && streak == 0);
+        streak = 0;
+        for (int i = 0; i < 4; i++) if (TextRules.noTapIsSuspicious(0)) streak++;
+        check("K7: 4 ecrans sans action inexpliquee de suite : le garde-fou reste actif", TextRules.shouldForceLike(streak));
+
+
+        // 16) v1.10.12 : le commentaire doit etre VRAIMENT parti avant de quitter la feuille
+        check("C1: texte encore dans le champ : on attend (jamais de sortie anticipee), meme apres 5,9 s",
+                TextRules.commentDecision(true, false, 0, 1) == TextRules.C_WAIT && TextRules.commentDecision(true, false, 5900, 1) == TextRules.C_WAIT);
+        check("C2: texte toujours la apres 6 s : 2e appui (une seule fois), puis abandon sans compter",
+                TextRules.commentDecision(true, false, 6000, 1) == TextRules.C_RETAP && TextRules.commentDecision(true, false, 6000, 2) == TextRules.C_GIVEUP);
+        check("C3: champ vide + commentaire visible dans la liste : confirme apres 1,2 s (pas avant)",
+                TextRules.commentDecision(false, true, 1100, 1) == TextRules.C_WAIT && TextRules.commentDecision(false, true, 1200, 1) == TextRules.C_CONFIRM);
+        check("C4: champ vide mais pas encore visible : on patiente jusqu'a 3,5 s puis on confirme",
+                TextRules.commentDecision(false, false, 3400, 1) == TextRules.C_WAIT && TextRules.commentDecision(false, false, 3500, 1) == TextRules.C_CONFIRM);
+        boolean noEarly = true;
+        for (long ms = 0; ms < 1200; ms += 100)
+            noEarly &= TextRules.commentDecision(false, true, ms, 1) != TextRules.C_CONFIRM && TextRules.commentDecision(true, true, ms, 1) != TextRules.C_CONFIRM;
+        check("C5: jamais de confirmation avant 1,2 s apres l'appui", noEarly);
         System.out.println("Regles : " + total + " verifications, " + fails + " echec(s)");
         System.exit(fails == 0 ? 0 : 1);
     }

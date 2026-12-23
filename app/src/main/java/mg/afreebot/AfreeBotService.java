@@ -14,7 +14,9 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -155,6 +157,8 @@ public class AfreeBotService extends AccessibilityService {
     private boolean itemClicked, itemNoProbe;
     private long itemSeenAt;             // chaine : depuis quand « Following » est affiche (0 = pas encore)
     private int postErrors;             // erreurs "Unable to post comment" pour ce commentaire
+    private long sendTapAt;             // v1.10.12 : instant du dernier appui sur « envoyer »
+    private int commentWaitTicks;       // v1.10.12 : attentes de confirmation (pour ne journaliser qu'une fois)
     private long settleUntil;            // envoi : delai d'attente avant de compter le commentaire
     private int followStage;             // suivre : 0 chercher le bouton, 1 lire sa couleur
     private static final long SHOT_GAP = 380;   // ecart minimal entre deux captures d'ecran (Android : ~333 ms)
@@ -1210,7 +1214,8 @@ public class AfreeBotService extends AccessibilityService {
             consecSkipped = 0;
             refreshStreak = 0;
         } else {
-            noteNoTap(outcome == 2 ? "déjà aimée / doublon" : "aucune tâche j'aime");
+            // v1.10.11 : « deja aimee / doublon » (outcome 2) est volontaire et ne declenche JAMAIS le mode « toujours liker »
+            if (TextRules.noTapIsSuspicious(outcome)) noteNoTap("aucune tâche j'aime");
         }
         if (outcome == 1) {
             // rien de plus
@@ -1276,14 +1281,22 @@ public class AfreeBotService extends AccessibilityService {
             return 70;
         }
         ultraSteady = 0;
-        boolean repeat = sig != 0L && prefs.hasSeen(sig);            // sert seulement a decider d'actualiser le fil : on touche TOUJOURS
+        boolean repeat = sig != 0L && prefs.hasSeen(sig);
+        // v1.10.11 : JAMAIS d'appui sur un coeur deja donne (un appui le retirerait). Valable sur tous les Android et toutes les vitesses :
+        // bouton accessible coche, ou video deja aimee par le bot (memoire ; Android 10 ne peut pas lire la couleur du coeur).
+        int skipWhy = TextRules.ultraSkipReason(t.node != null && t.node.checked, repeat, prefs.dedupe());
+        if (skipWhy != TextRules.SKIP_NONE) {
+            releaseTargets(t);
+            return ultraAlreadyLiked(sig, -1f, skipWhy == TextRules.SKIP_CHECKED
+                    ? Lang.t("bouton coché", "button checked") : Lang.t("déjà aimée par le bot (mémoire)", "already liked by the bot (memory)"));
+        }
         // Rapide / Sur : on LIT le coeur (capture rapide, sans bloquer) pour ne pas retirer un j'aime deja pose ; Max reste aveugle.
         // Coeur illisible / ambigu / capture indisponible : on appuie quand meme (le j'aime reste prioritaire).
-        if (prefs.ultraLook() && prefs.ultraSpeed() != 0 && canProbe() && !forceLike) {
+        if (prefs.ultraLook() && prefs.ultraSpeed() != 0 && canProbe()) {
             long nowL = SystemClock.uptimeMillis();
             if (t.node != null && t.node.checked) {
                 releaseTargets(t);
-                return ultraAlreadyLiked(sig, -1f);
+                return ultraAlreadyLiked(sig, -1f, Lang.t("bouton coché", "button checked"));
             }
             if (probeState == 2 && probeSig != sig) probeState = 0;             // resultat d'une autre video : on ignore
             if (probeState == 1) {
@@ -1306,7 +1319,7 @@ public class AfreeBotService extends AccessibilityService {
                     }
                     ultraConfirm = 0;
                     releaseTargets(t);
-                    return ultraAlreadyLiked(sig, ratio);
+                    return ultraAlreadyLiked(sig, ratio, Lang.t("couleur du cœur", "heart colour"));
                 }
                 ultraConfirm = 0;
                 // coeur vide, ambigu ou illisible -> appui ci-dessous
@@ -1726,7 +1739,7 @@ public class AfreeBotService extends AccessibilityService {
     }
 
     /** Ultra : le coeur est deja orange, on ne touche pas (un appui retirerait le j'aime) et on defile. */
-    private long ultraAlreadyLiked(long sig, float ratio) {
+    private long ultraAlreadyLiked(long sig, float ratio, String why) {
         ultraKey = 0L;
         tasksMask &= ~TextRules.T_LIKE;
         ultraLastSig = sig;
@@ -1734,8 +1747,8 @@ public class AfreeBotService extends AccessibilityService {
         sessionUltraLiked++;
         if (sig != 0L) prefs.markSeen(sig);
         if (outcome != 1) outcome = 2;
-        if (sessionUltraLiked <= 3 || sessionUltraLiked % 25 == 0) {
-            log("Ultra : cœur déjà orange" + (ratio >= 0f ? " (" + pct(ratio) + ")" : "") + " : on ne touche pas, on défile (n°" + sessionUltraLiked + ")");
+        if (sessionUltraLiked <= 5 || sessionUltraLiked % 10 == 0) {
+            log("Ultra : cœur déjà aimé" + (ratio >= 0f ? " (" + pct(ratio) + ")" : "") + " [" + why + "] : on ne touche pas, on défile (n°" + sessionUltraLiked + ")");
         }
         setStatus(Lang.t("Ultra : déjà aimée, on défile", "Ultra: already liked, scrolling"));
         return 30;
@@ -1863,13 +1876,13 @@ public class AfreeBotService extends AccessibilityService {
      */
     private boolean doLike(AccessibilityNodeInfo root, long sig, float ratio) {
         float thr = likedThreshold();
-        if (ratio >= thr && !forceLike) {
+        if (ratio >= thr) {                                   // v1.10.11 : jamais force : un appui retirerait le j'aime
             if (sig != 0L) prefs.markSeen(sig);
             if (outcome != 1) outcome = 2;
             log("Cœur déjà orange (" + pct(ratio) + ") : on ne touche pas");
             return true;
         }
-        if (ratio < 0f && sig != 0L && prefs.hasSeen(sig) && !forceLike) {
+        if (ratio < 0f && sig != 0L && prefs.hasSeen(sig)) {
             // Un 2e appui retirerait le j'aime
             if (outcome != 1) outcome = 2;
             log("Vidéo déjà traitée : pas de j'aime (doublon)");
@@ -2336,6 +2349,8 @@ public class AfreeBotService extends AccessibilityService {
         pasteTried = false;
         sawOrange = false;
         sendTaps = 0;
+        sendTapAt = 0L;
+        commentWaitTicks = 0;
         verifyRounds = 0;
         blobToken++;
         blobState = 0;
@@ -2658,11 +2673,10 @@ public class AfreeBotService extends AccessibilityService {
                 }
                 case 5: {       // plus d'orange : on attend un instant qu'une erreur eventuelle apparaisse
                     if (SystemClock.uptimeMillis() < settleUntil) return 300;
-                    sendChecked = true;
+                    sendChecked = false;              // v1.10.12 : plus d'orange ne suffit pas : la confirmation se fait a l'etape suivante
                     closeTries = 0;
-                    commentSent();
                     phase = PH_C_CLOSE;
-                    return 400;
+                    return 300;
                 }
                 case 2: {       // verifier apres l'appui
                     if (!canProbe()) return finishSendLegacy();
@@ -2699,6 +2713,8 @@ public class AfreeBotService extends AccessibilityService {
             boolean ok = tap(blobX, blobY);
             sendTaps++;
             sendAttempts++;
+            sendTapAt = SystemClock.uptimeMillis();
+            commentWaitTicks = 0;
             verifyRounds = 0;
             log("Envoi du commentaire : bouton orange touché (" + blobX + ", " + blobY + ", "
                     + (ok ? "ok" : "échec") + ")");
@@ -2758,6 +2774,8 @@ public class AfreeBotService extends AccessibilityService {
         }
         sendAttempts++;
         sendTaps++;
+        sendTapAt = SystemClock.uptimeMillis();
+        commentWaitTicks = 0;
         sendChecked = false;
         closeTries = 0;
         log("Envoi du commentaire (" + how + ", " + (ok ? "ok" : "échec") + ")");
@@ -2782,27 +2800,40 @@ public class AfreeBotService extends AccessibilityService {
     private long stepCommentClose(AccessibilityNodeInfo root, Screen scr) {
         boolean sheet = sheetOpen(scr);
         if (!sendChecked) {
-            sendChecked = true;
             if (sendAttempts > 0) {
-                boolean still = false;
+                // v1.10.12 : on ne quitte la feuille que lorsque le commentaire est VRAIMENT parti (champ vide + visible dans la liste),
+                // comme « Following » pour suivre : s'il est encore en cours d'envoi, on attend (jamais de sortie anticipee, jamais de doublon)
+                boolean fieldHas = false;
+                boolean listed = !sheet;                      // feuille fermee par AFree apres l'envoi = c'est parti
+                String head = TextRules.norm(TextRules.clip(curComment, 14));
                 if (sheet) {
                     AccessibilityNodeInfo in = findInputNode(root);
                     if (in != null) {
                         String tx = TextRules.norm(in.getText());
-                        String head = TextRules.norm(TextRules.clip(curComment, 14));
-                        still = !tx.isEmpty() && (tx.equals(TextRules.norm(curComment))
+                        fieldHas = !tx.isEmpty() && (tx.equals(TextRules.norm(curComment))
                                 || (head.length() >= 6 && tx.contains(head)));
                         safeRecycle(in);
                     }
+                    if (!fieldHas) listed = commentVisible(root, head);
                 }
-                if (still && sendAttempts < 2) {
+                long since = sendTapAt == 0L ? Long.MAX_VALUE / 2 : SystemClock.uptimeMillis() - sendTapAt;
+                int d = TextRules.commentDecision(fieldHas, listed, since, sendAttempts);
+                if (d == TextRules.C_WAIT) {
+                    if (commentWaitTicks++ == 0) log("Commentaire en cours d'envoi : j'attends qu'il soit vraiment parti");
+                    setStatus(Lang.t("Commentaire en cours d'envoi…", "Comment being sent…"));
+                    return 350;
+                }
+                if (d == TextRules.C_RETAP) {
                     log("Le texte est resté dans le champ : nouvel essai d'envoi");
                     sendStage = 3;
                     phase = PH_C_SEND;
                     return 300;
                 }
-                if (still) log("Commentaire non envoyé (le texte est resté dans le champ)");
+                sendChecked = true;
+                if (d == TextRules.C_GIVEUP) log("Commentaire non envoyé (le texte est resté dans le champ)");
                 else commentSent();
+            } else {
+                sendChecked = true;
             }
         }
         if (!sheet) {
@@ -2817,6 +2848,35 @@ public class AfreeBotService extends AccessibilityService {
         log("Fermeture des commentaires (" + ((closeTries % 2 == 1) ? "bouton ✕" : "retour système")
                 + ", " + (ok ? "ok" : "échec") + ")");
         return 900;
+    }
+
+    /** Le texte du commentaire est-il visible quelque part hors du champ de saisie (donc dans la liste = publie) ? */
+    private boolean commentVisible(AccessibilityNodeInfo root, String head) {
+        if (head == null || head.length() < 6) return false;
+        return walkHasText(root, head, 0, new int[]{0});
+    }
+
+    private boolean walkHasText(AccessibilityNodeInfo n, String head, int depth, int[] counter) {
+        if (n == null || depth > MAX_DEPTH || counter[0] >= MAX_NODES) return false;
+        counter[0]++;
+        boolean editable = n.isEditable()
+                || String.valueOf(n.getClassName()).toLowerCase(Locale.ROOT).contains("edittext");
+        if (!editable) {
+            String t = TextRules.norm(n.getText());
+            String d = TextRules.norm(n.getContentDescription());
+            if ((!t.isEmpty() && t.contains(head)) || (!d.isEmpty() && d.contains(head))) return true;
+        }
+        int cc = n.getChildCount();
+        for (int i = 0; i < cc; i++) {
+            AccessibilityNodeInfo c = n.getChild(i);
+            if (c == null) continue;
+            try {
+                if (walkHasText(c, head, depth + 1, counter)) return true;
+            } finally {
+                safeRecycle(c);
+            }
+        }
+        return false;
     }
 
     private boolean clickCloseSheet(Screen sc) {
@@ -4502,10 +4562,14 @@ public class AfreeBotService extends AccessibilityService {
         float yr = rnd.nextFloat() * 0.06f;
         // depart du balayage : jamais sur un avatar / bouton (sinon le profil s'ouvre au lieu de defiler)
         // Max eclair : depart fixe au milieu de la video (pas de lecture de l'arbre) ; sinon on evite avatars / boutons
+        float altX = TextRules.swipeAltX(lvl);            // v1.10.11 : defilement renforce = on change de zone de depart a chaque niveau
         float[] st = fastSwipe
-                ? new float[]{w * (0.50f + r), h * (0.72f + yr)}
+                ? new float[]{w * (0.50f + r), h * TextRules.swipeStartY(yr / 0.06f)}
+                : altX > 0f
+                ? safeStart(new float[]{altX + r * 0.3f, 0.50f, 0.62f, 0.42f, 0.32f, 0.72f},
+                        new float[]{TextRules.swipeStartY(yr / 0.06f), 0.80f, 0.76f, 0.72f})
                 : safeStart(new float[]{0.72f + r, 0.62f, 0.52f, 0.42f, 0.32f, 0.82f},
-                        new float[]{0.74f + yr, 0.70f, 0.78f, 0.66f});
+                        new float[]{TextRules.swipeStartY(yr / 0.06f), 0.80f, 0.76f, 0.72f});
         float x0 = st[0];
         float x1 = x0 + w * (rnd.nextFloat() * 0.06f - 0.03f);
         float y0 = st[1];
@@ -4513,7 +4577,7 @@ public class AfreeBotService extends AccessibilityService {
         Path p = new Path();
         p.moveTo(x0, y0);
         p.lineTo(x1, y1);
-        int normalMs = ultraOn() ? 90 + rnd.nextInt(40) : prefs.fastMode() ? 110 + rnd.nextInt(70) : 220 + rnd.nextInt(180);
+        int normalMs = TextRules.swipeBaseMs(ultraOn(), prefs.fastMode(), rnd.nextInt(1000));      // v1.10.11 : un peu plus long avec la distance
         int ms = TextRules.swipeMs(lvl, normalMs, rnd.nextInt(100));
         if (lvl > 0) log("Défilement renforcé niveau " + lvl + " (" + ms + " ms)");
         return gesture(p, ms);
@@ -4587,17 +4651,92 @@ public class AfreeBotService extends AccessibilityService {
     //  HUD : UNE seule carte compacte (titre, statistiques, mini-graphique, action, 3 boutons vectoriels)
     // ------------------------------------------------------------------
 
-    /** Mini-graphique : videos traitees (cyan) et j'aime (rose) par tranche de 5 s sur la derniere minute. */
+    /**
+     * v1.10.11 : texte « argile 3D » : ombre portee + contour sombre epais (le volume gonfle) + remplissage en degrade clair -> couleur
+     * + reflet brillant sur le haut des lettres. Meme taille de texte et meme mesure qu'un TextView ordinaire (le HUD ne grandit pas).
+     */
+    private static final class ClayText extends TextView {
+        private final int light, base, dark;
+        private final float stroke, dy;
+        private LinearGradient grad;
+        private int gradH = -1;
+
+        ClayText(Context c, int light, int base, int dark, float strokePx, float dyPx) {
+            super(c);
+            this.light = light;
+            this.base = base;
+            this.dark = dark;
+            this.stroke = strokePx;
+            this.dy = dyPx;
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            android.text.Layout lay = getLayout();
+            if (lay == null || getText().length() == 0) {
+                super.onDraw(c);
+                return;
+            }
+            Paint p = getPaint();
+            Shader keepShader = p.getShader();                     // ex. reflet dore anime du titre
+            Paint.Style keepStyle = p.getStyle();
+            float keepW = p.getStrokeWidth();
+            int keepColor = p.getColor();
+            c.save();
+            c.translate(getCompoundPaddingLeft() + getScrollX(), getExtendedPaddingTop());
+            try {
+                p.setShader(null);
+                p.setStrokeJoin(Paint.Join.ROUND);
+                p.setStyle(Paint.Style.FILL_AND_STROKE);
+                p.setStrokeWidth(stroke);
+                p.setColor(0xFF000000);                               // 1) ombre portee NETTE (noir plein, pas floue)
+                c.translate(0f, dy);
+                lay.draw(c);
+                c.translate(0f, -dy);
+                p.setColor(dark);                                       // 2) contour sombre : le volume
+                lay.draw(c);
+                p.setStyle(Paint.Style.FILL);                           // 3) remplissage
+                p.setStrokeWidth(keepW);
+                int h = Math.max(1, lay.getHeight());
+                if (keepShader != null) {
+                    p.setShader(keepShader);
+                } else {
+                    if (grad == null || gradH != h) {
+                        grad = new LinearGradient(0f, 0f, 0f, h, new int[]{light, base}, null, Shader.TileMode.CLAMP);
+                        gradH = h;
+                    }
+                    p.setShader(grad);
+                }
+                p.setColor(base);
+                lay.draw(c);
+                p.setShader(null);                                      // 4) reflet brillant sur le haut des lettres
+                p.setColor(0x4DFFFFFF);
+                c.save();
+                c.clipRect(0f, 0f, lay.getWidth(), h * 0.38f);
+                lay.draw(c);
+                c.restore();
+            } finally {
+                p.setShader(keepShader);
+                p.setStyle(keepStyle);
+                p.setStrokeWidth(keepW);
+                p.setColor(keepColor);
+                c.restore();
+            }
+        }
+    }
+
+    /** Mini-graphique : videos traitees (vert) et j'aime (rose) par tranche de 5 s sur la derniere minute (barres arrondies, en relief). */
     private static final class HudBars extends View {
         private final Paint pv = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint pl = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pg = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final int[] vids = new int[12];
         private final int[] likes = new int[12];
 
         HudBars(Context c) {
             super(c);
-            pv.setColor(0xAA22C55E);
-            pl.setColor(0xFFFF4D8D);
+            pv.setColor(0xCC34D77A);
+            pl.setColor(0xFFFF5C9C);
+            pg.setColor(0x66FFFFFF);
         }
 
         void set(int[] v, int[] l) {
@@ -4614,14 +4753,67 @@ public class AfreeBotService extends AccessibilityService {
             for (int i = 0; i < 12; i++) max = Math.max(max, vids[i]);
             float slot = w / 12f;
             float bw = slot * 0.62f;
+            float rad = bw / 2f;
             for (int i = 0; i < 12; i++) {
                 float x = i * slot + (slot - bw) / 2f;
                 float hv = h * (vids[i] / (float) max);
                 float hl = h * (Math.min(likes[i], vids[i]) / (float) max);
-                if (vids[i] > 0) c.drawRect(x, h - Math.max(hv, 2f), x + bw, h, pv);
-                if (likes[i] > 0) c.drawRect(x, h - Math.max(hl, 2f), x + bw, h, pl);
+                if (vids[i] > 0) {
+                    float top = h - Math.max(hv, 3f);
+                    c.drawRoundRect(x, top, x + bw, h, rad, rad, pv);
+                    c.drawRoundRect(x + bw * 0.18f, top + 0.5f, x + bw * 0.5f, top + Math.min(3f, h - top), 1f, 1f, pg);
+                }
+                if (likes[i] > 0) {
+                    float top = h - Math.max(hl, 3f);
+                    c.drawRoundRect(x, top, x + bw, h, rad, rad, pl);
+                    c.drawRoundRect(x + bw * 0.18f, top + 0.5f, x + bw * 0.5f, top + Math.min(3f, h - top), 1f, 1f, pg);
+                }
             }
         }
+    }
+
+    /** Fond de la carte : argile 3D (ombre portee, corps en degrade, cadre dore qui pulse, reflet en haut, ombre interieure en bas). */
+    private Drawable clayCardBg() {
+        int r = dp(16);
+        GradientDrawable shadow = new GradientDrawable();
+        shadow.setCornerRadius(r);
+        shadow.setColor(0x99000000);
+        GradientDrawable body = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xFF202020, 0xFF0B0B0B, 0xFF000000});             // fond NOIR
+        body.setCornerRadius(r);
+        body.setStroke(dp(2), 0xFFFFD34D);
+        hudCardBg = body;                                    // le cadre dore pulse (startHudShimmer)
+        GradientDrawable gloss = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x48FFFFFF, 0x00FFFFFF, 0x00000000, 0x55000000});
+        gloss.setCornerRadius(r - dp(2));
+        LayerDrawable ld = new LayerDrawable(new Drawable[]{shadow, body, gloss});
+        ld.setLayerInset(0, 0, dp(3), 0, 0);               // ombre : decalee vers le bas
+        ld.setLayerInset(1, 0, 0, 0, dp(3));               // corps : remonte, la taille de la carte ne change pas
+        ld.setLayerInset(2, dp(2), dp(2), dp(2), dp(5));
+        return ld;
+    }
+
+    /** Bille d'argile : ombre portee, degrade radial clair -> couleur -> fonce, liseré et reflet. */
+    private Drawable clayBall(int color, int sizePx) {
+        GradientDrawable sh = new GradientDrawable();
+        sh.setShape(GradientDrawable.OVAL);
+        sh.setColor(0x99000000);
+        GradientDrawable ball = new GradientDrawable();
+        ball.setShape(GradientDrawable.OVAL);
+        ball.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+        ball.setGradientRadius(sizePx * 0.80f);
+        ball.setGradientCenter(0.35f, 0.30f);
+        ball.setColors(new int[]{blendColor(color, 0xFFFFFFFF, 0.55f), color, blendColor(color, 0xFF000000, 0.55f)});
+        ball.setStroke(dp(1), blendColor(color, 0xFFFFFFFF, 0.25f));
+        GradientDrawable gl = new GradientDrawable();
+        gl.setShape(GradientDrawable.OVAL);
+        gl.setColor(0x66FFFFFF);
+        LayerDrawable ld = new LayerDrawable(new Drawable[]{sh, ball, gl});
+        ld.setLayerInset(0, dp(1), dp(2), dp(1), 0);
+        ld.setLayerInset(1, dp(1), 0, dp(1), dp(2));
+        int gx = Math.round(sizePx * 0.24f);
+        ld.setLayerInset(2, gx, Math.round(sizePx * 0.10f), Math.round(sizePx * 0.46f), Math.round(sizePx * 0.62f));
+        return ld;
     }
 
     private static int blendColor(int a, int b, float k) {
@@ -4636,7 +4828,7 @@ public class AfreeBotService extends AccessibilityService {
         try {
             if (hudTitle == null) return;
             hudShader = new LinearGradient(0, 0, Math.max(1, cardW) * 0.7f, 0,
-                    new int[]{0xFFB8860B, 0xFFFFD34D, 0xFFFFF6C0, 0xFFFFD34D, 0xFFB8860B}, null, Shader.TileMode.MIRROR);
+                    new int[]{0xFFE6A800, 0xFFFFD21F, 0xFFFFFFB0, 0xFFFFD21F, 0xFFE6A800}, null, Shader.TileMode.MIRROR);
             hudMat = new Matrix();
             hudTitle.getPaint().setShader(hudShader);
             hudShimmerRun = new Runnable() {
@@ -4686,11 +4878,7 @@ public class AfreeBotService extends AccessibilityService {
         iv.setColorFilter(tint);
         iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         iv.setPadding(dp(6), dp(6), dp(6), dp(6));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(0xE6101828);
-        bg.setStroke(dp(2), stroke);
-        iv.setBackground(bg);
+        iv.setBackground(clayBall(stroke, sizePx));              // v1.10.11 : bille d'argile 3D (la taille ne change pas)
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sizePx, sizePx);
         lp.leftMargin = dp(1);
         lp.rightMargin = dp(1);
@@ -4698,13 +4886,15 @@ public class AfreeBotService extends AccessibilityService {
         return iv;
     }
 
-    private TextView hudLine(int sp, int color, boolean bold) {
-        TextView tv = new TextView(this);
+    /** Ligne du HUD en lettres d'argile 3D (clair = haut des lettres, base = couleur, sombre = contour). */
+    private TextView hudLine(int sp, int light, int base, int dark, boolean bold) {
+        ClayText tv = new ClayText(this, light, base, dark, dp(1) * (bold ? 2.0f : 1.8f), dp(1));   // bordure noire epaisse
         tv.setTextSize(sp);
-        tv.setTextColor(color);
+        tv.setTextColor(base);
         tv.setSingleLine(true);
         tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
         if (bold) tv.setTypeface(null, android.graphics.Typeface.BOLD);
+        tv.setPadding(dp(1), 0, dp(1), 0);                      // la bordure noire ne doit jamais etre coupee ni sortir de la carte
         return tv;
     }
 
@@ -4722,29 +4912,31 @@ public class AfreeBotService extends AccessibilityService {
                 final int cardW = Math.min(dp(108), Math.round(sc[0] * 0.29f));
                 LinearLayout card = new LinearLayout(this);
                 card.setOrientation(LinearLayout.VERTICAL);
-                card.setPadding(dp(5), dp(4), dp(5), dp(4));
-                GradientDrawable cbg = new GradientDrawable();
-                cbg.setCornerRadius(dp(12));
-                cbg.setColor(0xE60B1220);
-                cbg.setStroke(dp(2), 0xFFFFD34D);
-                hudCardBg = cbg;
-                card.setBackground(cbg);
+                card.setPadding(dp(5), dp(4), dp(5), dp(7));         // +3 dp en bas (ombre de l'argile) compenses plus bas : meme taille
+                card.setBackground(clayCardBg());
 
-                hudTitle = hudLine(11, 0xFFFFFFFF, true);
-                hudStats = hudLine(10, 0xFFFF9DC0, false);
-                hudRate = hudLine(10, 0xFFB8C4E0, false);
+                hudTitle = hudLine(11, 0xFFFFE680, 0xFFFFC800, 0xFF000000, true);          // doré
+                hudStats = hudLine(10, 0xFFFF9CC8, 0xFFFF2E93, 0xFF000000, false);         // rose vif
+                hudRate = hudLine(10, 0xFF9BE3FF, 0xFF2EC4FF, 0xFF000000, false);          // bleu vif
                 hudBars = new HudBars(this);
-                hudAction = new TextView(this);
-                hudAction.setTextSize(9);
-                hudAction.setTextColor(0xFF9FB0D0);
+                GradientDrawable well = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                        new int[]{0x88000000, 0x33000000});         // creux : les barres sont « enfoncees » dans l'argile
+                well.setCornerRadius(dp(6));
+                well.setStroke(1, 0x33FFFFFF);
+                hudBars.setBackground(well);
+                ClayText act = new ClayText(this, 0xFFFFFFFF, 0xFFDCE6FF, 0xFF000000, dp(1) * 1.5f, dp(1));
+                act.setTextSize(9);
+                act.setTextColor(0xFFDCE6FF);
+                act.setPadding(dp(1), 0, dp(1), 0);
+                hudAction = act;
                 hudAction.setMaxLines(2);
                 hudAction.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 card.addView(hudTitle);
                 card.addView(hudStats);
                 card.addView(hudRate);
-                LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(22));
+                LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(20));
                 bl.topMargin = dp(3);
-                bl.bottomMargin = dp(2);
+                bl.bottomMargin = dp(1);
                 card.addView(hudBars, bl);
                 card.addView(hudAction);
 
@@ -4752,7 +4944,7 @@ public class AfreeBotService extends AccessibilityService {
                 LinearLayout row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER);
-                hudPauseBtn = hudIcon(R.drawable.ic_hud_pause, 0xFFFFFFFF, 0xFF22C55E, btn);
+                hudPauseBtn = hudIcon(R.drawable.ic_hud_pause, 0xFFFFFFFF, 0xFF22C55E, btn);     // bille verte
                 hudPauseBtn.setContentDescription(Lang.t("Pause / reprise", "Pause / resume"));
                 hudPauseBtn.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) { togglePause(); }
@@ -4761,14 +4953,11 @@ public class AfreeBotService extends AccessibilityService {
                 hudSpeedBtn.setTextSize(8);
                 hudSpeedBtn.setTypeface(null, android.graphics.Typeface.BOLD);
                 hudSpeedBtn.setTextColor(0xFFFFFFFF);
+                hudSpeedBtn.setShadowLayer(dp(1), 0f, dp(1), 0xCC000000);      // lettres en relief
                 hudSpeedBtn.setGravity(Gravity.CENTER);
                 hudSpeedBtn.setPadding(0, dp(2), 0, 0);
                 hudSpeedBtn.setContentDescription(Lang.t("Vitesse Ultra (Max / Rapide / Sûr / désactivé)", "Ultra speed (Max / Fast / Safe / off)"));
-                GradientDrawable sbg = new GradientDrawable();
-                sbg.setShape(GradientDrawable.OVAL);
-                sbg.setColor(0xE6101828);
-                sbg.setStroke(dp(2), 0xFF22C55E);
-                hudSpeedBtn.setBackground(sbg);
+                hudSpeedBtn.setBackground(clayBall(0xFF3B82F6, btn));            // bille bleue
                 LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(btn, btn);
                 slp.leftMargin = dp(1);
                 slp.rightMargin = dp(1);
@@ -4776,7 +4965,7 @@ public class AfreeBotService extends AccessibilityService {
                 hudSpeedBtn.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) { cycleUltraSpeed(); }
                 });
-                ImageView menuBtn = hudIcon(R.drawable.ic_hud_stop, 0xFFFF4D8D, 0xFFFF2BD6, btn);
+                ImageView menuBtn = hudIcon(R.drawable.ic_hud_stop, 0xFFFFFFFF, 0xFFEC4899, btn);   // bille rose
                 menuBtn.setContentDescription(Lang.t("Menu AfreeBot (modes, arrêt)", "AfreeBot menu (modes, stop)"));
                 menuBtn.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) { toggleMenu(); }
@@ -4930,7 +5119,7 @@ public class AfreeBotService extends AccessibilityService {
                 if (d != null) {
                     d = d.mutate();
                     d.setBounds(0, 0, dp(11), dp(11));
-                    d.setTint(prefs.ultra() ? 0xFF4ADE80 : 0xFF6B7A99);
+                    d.setTint(prefs.ultra() ? 0xFFFFE066 : 0xFFC7D2E8);
                     hudSpeedBtn.setCompoundDrawables(null, d, null, null);
                 }
             }

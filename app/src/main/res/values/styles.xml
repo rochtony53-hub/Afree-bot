@@ -17,4 +17,24 @@
         <item name="android:textColorPrimary">@color/text</item>
         <item name="android:textColorSecondary">@color/muted</item>
     </style>
+
+    <!-- Theme clair (par defaut depuis 1.10.12) -->
+    <style name="AppThemeLight" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/l_bg</item>
+        <item name="android:statusBarColor">@color/l_bg</item>
+        <item name="android:navigationBarColor">@color/l_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:textColor">@color/l_text</item>
+        <item name="android:colorAccent">@color/l_cyan</item>
+        <item name="android:colorControlActivated">@color/l_cyan</item>
+        <item name="android:colorControlNormal">@color/l_muted</item>
+        <item name="android:alertDialogTheme">@style/AppDialogLight</item>
+    </style>
+
+    <style name="AppDialogLight" parent="android:Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">@color/l_cyan</item>
+        <item name="android:colorBackgroundFloating">@color/l_card</item>
+        <item name="android:textColorPrimary">@color/l_text</item>
+        <item name="android:textColorSecondary">@color/l_muted</item>
+    </style>
 </resources>

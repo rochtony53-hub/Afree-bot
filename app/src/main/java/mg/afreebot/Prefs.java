@@ -79,6 +79,9 @@ final class Prefs {
     void setUltraBlind(boolean v) { sp.edit().putBoolean("ultra_blind", v).apply(); }
     boolean ultraLook() { return sp.getBoolean("ultra_look3", DEF_ULTRA_LOOK); }
     void setUltraLook(boolean v) { sp.edit().putBoolean("ultra_look3", v).apply(); }
+    /** v1.10.12 : theme clair (panneaux orange) par defaut ; decoche = theme sombre d'origine. */
+    boolean lightTheme() { return sp.getBoolean("light_theme", true); }
+    void setLightTheme(boolean v) { sp.edit().putBoolean("light_theme", v).apply(); }
     boolean hud() { return sp.getBoolean("hud", DEF_HUD); }
     void setHud(boolean v) { sp.edit().putBoolean("hud", v).apply(); }
     int ultraSpeed() { return TextRules.ultraSpeed(sp.getInt("ultra_speed", DEF_ULTRA_SPEED)); }

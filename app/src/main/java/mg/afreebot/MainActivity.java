@@ -133,8 +133,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
         prefs = new Prefs(this);
+        light = prefs.lightTheme();                              // v1.10.12 : theme clair par defaut
+        setTheme(light ? R.style.AppThemeLight : R.style.AppTheme);
+        super.onCreate(savedInstanceState);
         Lang.load(this);
         license = new LicenseManager(this);
         setContentView(buildUi());
@@ -233,8 +235,29 @@ public class MainActivity extends Activity {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
+    private boolean light = true;
+
     private int c(int colorRes) {
-        return getColor(colorRes);
+        return getColor(light ? lightRes(colorRes) : colorRes);
+    }
+
+    /** Palette du theme clair : fond creme, panneaux (card) ORANGE, accents fonces lisibles sur l'orange. */
+    private static int lightRes(int r) {
+        if (r == R.color.bg) return R.color.l_bg;
+        if (r == R.color.card) return R.color.l_card;
+        if (r == R.color.field) return R.color.l_field;
+        if (r == R.color.border) return R.color.l_border;
+        if (r == R.color.text) return R.color.l_text;
+        if (r == R.color.muted) return R.color.l_muted;
+        if (r == R.color.ink) return R.color.l_ink;
+        if (r == R.color.green) return R.color.l_green;
+        if (r == R.color.red) return R.color.l_red;
+        if (r == R.color.blue) return R.color.l_blue;
+        if (r == R.color.amber) return R.color.l_amber;
+        if (r == R.color.cyan) return R.color.l_cyan;
+        if (r == R.color.pink) return R.color.l_pink;
+        if (r == R.color.violet) return R.color.l_violet;
+        return r;
     }
 
     private View buildUi() {
@@ -410,6 +433,7 @@ public class MainActivity extends Activity {
         col.addView(sv, new LinearLayout.LayoutParams(MATCH, 0, 1f));
 
         root.addView(buildLanguageCard());
+        root.addView(buildThemeCard());
         root.addView(buildModeCard());
 
         // ---- Carte : accessibilite + application ----
@@ -1037,6 +1061,40 @@ public class MainActivity extends Activity {
         return card;
     }
 
+    // ---------- Theme (parametres) ----------
+
+    private View buildThemeCard() {
+        LinearLayout card = card();
+        card.addView(sectionTitle(t("Thème", "Theme"), R.color.violet));
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.addView(themeButton(t("CLAIR (ORANGE)", "LIGHT (ORANGE)"), true), languageLp(true));
+        row.addView(themeButton(t("SOMBRE", "DARK"), false), languageLp(false));
+        card.addView(row, new LinearLayout.LayoutParams(MATCH, WRAP));
+        return card;
+    }
+
+    private Button themeButton(String label, final boolean toLight) {
+        View.OnClickListener l = new View.OnClickListener() {
+            @Override public void onClick(View v) { setThemeLight(toLight); }
+        };
+        Button b = (toLight == light)
+                ? primaryButton(label, R.color.violet, R.color.blue, l)
+                : outlineButton(label, R.color.violet, l);
+        b.setLayoutParams(new LinearLayout.LayoutParams(0, WRAP, 1f));
+        ((LinearLayout.LayoutParams) b.getLayoutParams()).topMargin = dp(8);
+        return b;
+    }
+
+    /** Change le theme : enregistre les reglages en cours, puis recharge l'ecran en rouvrant les Parametres. */
+    private void setThemeLight(boolean toLight) {
+        if (toLight == light) return;
+        if (!saveSettings()) return;
+        prefs.setLightTheme(toLight);
+        reopenSettings = true;
+        recreate();
+    }
+
     // ---------- Mode de travail (parametres) ----------
 
     private View buildModeCard() {
@@ -1171,7 +1229,7 @@ public class MainActivity extends Activity {
 
     private Drawable ripple(Drawable content, int radiusDp) {
         Drawable mask = new GxViews.CutDrawable(0xFFFFFFFF, 0xFFFFFFFF, 0, 0f, dp(10));
-        return new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), content, mask);
+        return new RippleDrawable(ColorStateList.valueOf(light ? 0x33000000 : 0x33FFFFFF), content, mask);
     }
 
     /** Lueur coloree sous une vue (Android 9+ pour la couleur, ombre simple avant). */

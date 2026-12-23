@@ -18,4 +18,20 @@
     <color name="cyan">#19C8FF</color>
     <color name="pink">#FF2D55</color>
     <color name="violet">#8B5CF6</color>
+
+    <!-- Theme clair (v1.10.12) : fond creme, panneaux ORANGE, textes fonces -->
+    <color name="l_bg">#FFF7EE</color>
+    <color name="l_card">#FF9A3D</color>
+    <color name="l_field">#FFE3C2</color>
+    <color name="l_border">#B34700</color>
+    <color name="l_text">#1F0F00</color>
+    <color name="l_muted">#5A2B00</color>
+    <color name="l_ink">#FFFFFF</color>
+    <color name="l_green">#0A5C1F</color>
+    <color name="l_red">#8E0A1A</color>
+    <color name="l_blue">#0A2F7A</color>
+    <color name="l_amber">#6B3300</color>
+    <color name="l_cyan">#0A4F96</color>
+    <color name="l_pink">#A8113F</color>
+    <color name="l_violet">#4A1A8F</color>
 </resources>

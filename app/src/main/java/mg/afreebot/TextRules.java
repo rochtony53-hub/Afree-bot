@@ -347,7 +347,7 @@ final class TextRules {
     }
 
     static final int ULTRA_WAIT = 0, ULTRA_RESWIPE = 1, ULTRA_GIVEUP = 2;
-    static final int ULTRA_SAME_READS = 12;      // ~1,5 s d'attente de la nouvelle video
+    static final int ULTRA_SAME_READS = 9;       // ~1,1 s d'attente de la nouvelle video (avant 12) : on reagit plus vite si elle ne bouge pas
     static final int ULTRA_MAX_RESWIPES = 2;
 
     /** Video inchangee apres le defilement : attendre, redefiler (jamais un 2e appui sur la meme video), puis laisser la logique du fil. */
@@ -373,12 +373,42 @@ final class TextRules {
         return 520 + r * 3 / 2;                          // 520-668 ms
     }
 
-    /** Arrivee du balayage, en fraction de la hauteur (0 = haut). rnd01 = 0..1. Niveau 0 : 0,26-0,32, comme avant. */
+    /**
+     * Arrivee du balayage, en fraction de la hauteur (0 = haut). rnd01 = 0..1.
+     * v1.10.11 : balayage plus LONG (le depart ne change pas, l'arrivee monte plus haut) :
+     * niveau 0 = 0,10-0,14 (avant : 0,26-0,32), niveau 1 = 0,065-0,095, niveaux 2-3 = 0,035-0,065.
+     * Avec un depart vers 0,84 le doigt parcourt ~0,72-0,74 de la hauteur : plus de la moitie de la page, donc la video
+     * « prend » meme si le telephone est lent ou perd la vitesse du geste (sinon elle bouge un peu puis revient).
+     */
     static float swipeEndY(int level, float rnd01) {
         float r = Math.max(0f, Math.min(1f, rnd01));
-        if (level <= 0) return 0.26f + r * 0.06f;
-        if (level == 1) return 0.20f + r * 0.05f;
-        return 0.15f + r * 0.05f;
+        if (level <= 0) return 0.10f + r * 0.04f;
+        if (level == 1) return 0.065f + r * 0.03f;
+        return 0.035f + r * 0.03f;
+    }
+
+    /** Depart vertical du balayage (fraction de la hauteur), du plus bas au plus haut candidat. v1.10.12. */
+    static float swipeStartY(float rnd01) {
+        float r = Math.max(0f, Math.min(1f, rnd01));
+        return 0.84f + r * 0.03f;
+    }
+
+    /** Duree habituelle (niveau 0) allongee avec la distance : meme vitesse de doigt qu'avant. v1.10.11. */
+    static int swipeBaseMs(boolean ultra, boolean fast, int rnd) {
+        if (ultra) return 160 + Math.max(0, rnd % 50);              // 160-209 (avant 90-129) : geste ~1,6 x plus long
+        if (fast) return 190 + Math.max(0, rnd % 75);               // 190-264 (avant 110-179)
+        return 280 + Math.max(0, rnd % 190);                        // 280-469 (avant 220-399)
+    }
+
+    /**
+     * Depart horizontal prefere (fraction de la largeur) d'un defilement renforce : on change de zone a chaque niveau
+     * (si le doigt tombait toujours sur une zone qui avale le geste, il faut aller ailleurs). 0 = niveau 0 : habituel.
+     */
+    static float swipeAltX(int level) {
+        if (level <= 0) return 0f;
+        if (level == 1) return 0.50f;
+        if (level == 2) return 0.30f;
+        return 0.62f;
     }
 
     static boolean stuckShouldRefresh(int stuck) { return stuck >= STUCK_REFRESH_AFTER; }
@@ -388,8 +418,27 @@ final class TextRules {
     static final int FORCE_AFTER_NOTAP = 4;       // videos d'affilee sans appui avant de forcer
     static final int FORCE_MAX_TAPS = 8;          // appuis forces au plus, tant qu'aucun j'aime n'est confirme
 
-    /** Faut-il forcer l'appui (ignorer lecture de couleur, memoire des videos, ecran « sans video ») ? */
+    /** Faut-il forcer l'appui (ecran « sans video » reconnu comme une video) ? v1.10.11 : jamais pour passer outre « deja aime ». */
     static boolean shouldForceLike(int noTapStreak) { return noTapStreak >= FORCE_AFTER_NOTAP; }
+
+    /**
+     * v1.10.11 : une video laissee VOLONTAIREMENT sans appui parce qu'elle est deja aimee (outcome 2 : coeur orange, bouton coche,
+     * memoire des videos) ne compte jamais dans le garde-fou « toujours liker » : forcer l'appui retirerait le j'aime.
+     */
+    static boolean noTapIsSuspicious(int outcome) { return outcome != 2 && outcome != 1; }
+
+    static final int SKIP_NONE = 0, SKIP_CHECKED = 1, SKIP_MEMORY = 2;
+
+    /**
+     * v1.10.11 : Ultra ne touche JAMAIS un coeur deja donne. Raison de ne pas appuyer : le bouton accessible est coche
+     * (etat fiable, tous les Android), ou la video a deja ete aimee par le bot (memoire, si « eviter les doublons » est actif).
+     * La lecture de couleur (Android 11+) vient en plus dans le service.
+     */
+    static int ultraSkipReason(boolean nodeChecked, boolean seenInMemory, boolean dedupe) {
+        if (nodeChecked) return SKIP_CHECKED;
+        if (seenInMemory && dedupe) return SKIP_MEMORY;
+        return SKIP_NONE;
+    }
 
     static boolean ultraSkipLiked(float ratio, float threshold) {
         return ratio >= 0f && ratio >= threshold;
@@ -408,6 +457,26 @@ final class TextRules {
         if (state == 2) return seenFollowingMs >= FOLLOW_HOLD_MS ? F_CONFIRM : F_WAIT;
         if (sinceClickMs < FOLLOW_RETAP_MS) return F_WAIT;
         return taps < 2 ? F_RETAP : F_GIVEUP;
+    }
+
+    // ---- v1.10.12 : un commentaire n'est « parti » que quand il est vraiment parti (comme « Following » pour suivre) ----
+    static final int C_WAIT = 0, C_CONFIRM = 1, C_RETAP = 2, C_GIVEUP = 3;
+    static final long COMMENT_LISTED_MS = 1200;      // champ vide ET commentaire visible dans la liste : confirme apres ce delai
+    static final long COMMENT_EMPTY_MS = 3500;       // champ vide mais commentaire pas (encore) visible : on patiente jusque-la
+    static final long COMMENT_POST_WAIT_MS = 6000;   // texte encore dans le champ : l'envoi est en cours, on attend jusque-la
+
+    /**
+     * Decide quoi faire APRES l'appui sur « envoyer » : on ne quitte la feuille de commentaires que lorsque c'est parti.
+     * fieldHasText = le texte est encore dans le champ ; listed = le commentaire est visible dans la liste (ou la feuille s'est
+     * fermee d'elle-meme) ; sinceTapMs = depuis le dernier appui ; taps = appuis donnes.
+     */
+    static int commentDecision(boolean fieldHasText, boolean listed, long sinceTapMs, int taps) {
+        if (fieldHasText) {
+            if (sinceTapMs < COMMENT_POST_WAIT_MS) return C_WAIT;       // en cours d'envoi : ni quitter ni rappuyer
+            return taps < 2 ? C_RETAP : C_GIVEUP;
+        }
+        if (listed) return sinceTapMs >= COMMENT_LISTED_MS ? C_CONFIRM : C_WAIT;
+        return sinceTapMs >= COMMENT_EMPTY_MS ? C_CONFIRM : C_WAIT;
     }
 
     static int ultraSpeed(int v) { return v < 0 || v >= ULTRA_SPEEDS ? 1 : v; }

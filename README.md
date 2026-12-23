@@ -455,6 +455,25 @@ Constat (vidéo d'un téléphone Redmi Note 7 Pro, Android 10, stockage presque 
 - Le journal indique « Défilement renforcé niveau N (X ms) », « la vidéo ne bouge pas, elle ne sera pas retouchée » et « la vidéo défile de nouveau ».
 - Limite : non testé sur un vrai téléphone. Si le problème continue : Réglages → « Dump de l'écran » pendant que la vidéo reste bloquée, puis « Partager le dernier dump » et copier le Journal.
 
+## v1.10.12 : défilement plein, commentaire confirmé, HUD noir et vif, thème clair orange
+- **Défilement beaucoup plus long** : le doigt part vers 84-87 % de la hauteur et monte jusqu'à 10-14 % (≈ 73 % de la hauteur, avant ≈ 45 %). Plus de la moitié de la page : la vidéo « prend » même si le téléphone est lent ou perd la vitesse du geste (avant, elle bougeait un peu puis revenait). Durée un peu plus longue pour garder la même vitesse du doigt (Ultra 160-209 ms). Renforcé : 6,5-9,5 % puis 3,5-6,5 % de la hauteur, zone de départ différente à chaque niveau.
+- **Réaction plus rapide** : si la vidéo ne change pas, on redéfile après ≈ 9 lectures (≈ 1,1 s) au lieu de 12.
+- **Jamais de j'aime retiré** (1.10.11, conservé) : ❤ contrôlé avant d'appuyer (bouton coché, mémoire des vidéos déjà aimées, couleur du cœur sur Android 11+ ; « Contrôler le cœur » est actif par défaut), et le garde-fou « toujours liker » ne force plus un appui sur une vidéo déjà aimée.
+- **Commentaire : on ne quitte la feuille que lorsqu'il est vraiment parti** (comme « Following » pour suivre) : champ vide ET commentaire visible dans la liste (≥ 1,2 s après l'appui) ; champ vide mais pas encore visible : on patiente jusqu'à 3,5 s ; texte encore dans le champ : on attend jusqu'à 6 s (envoi en cours, ni sortie ni 2e appui), puis un 2e appui au plus, puis abandon sans compter.
+- **HUD** : fond noir, bordure noire épaisse et nette sur toutes les lettres, rose vif, bleu vif, titre doré brillant, cadre doré qui pulse, billes d'argile 3D ; même taille, rien ne dépasse de la carte.
+- **Thème clair par défaut** : fond crème, tous les panneaux ORANGE, textes foncés ; carte « Thème » dans les Paramètres pour revenir au thème sombre.
+- Non testé sur un vrai téléphone.
+
+## v1.10.11 : jamais de j'aime retiré, défilement plus long, HUD en argile 3D
+Demandes : le bot retirait encore des j'aime (il touchait le ❤ sans regarder s'il était déjà donné), le défilement doit être plus long (la vidéo restait sur un Redmi 7), et le HUD doit être en 3D avec des lettres en relief, sans grandir.
+- **Le garde-fou « toujours liker » (1.10.9) ne force plus jamais un appui sur une vidéo déjà aimée.** Avant, 4 vidéos « déjà aimées » de suite le faisaient toucher le ❤ quand même (donc retirer des j'aime). Maintenant, « déjà aimée / doublon » n'entre plus dans ce garde-fou ; il ne sert qu'aux écrans « sans vidéo reconnue ».
+- **Ultra ne touche jamais un cœur déjà donné, sur tous les Android** : (1) bouton accessible coché, (2) vidéo déjà aimée par le bot (mémoire pseudo + légende, si « éviter les doublons » est actif), (3) couleur du cœur (Android 11+, Rapide / Sûr avec « contrôler le cœur »). Le journal indique la raison : « Ultra : cœur déjà aimé [bouton coché / déjà aimée par le bot (mémoire) / couleur du cœur] ».
+- **Limite connue** : sur Android 10 (ex. Redmi Note 7 Pro) la couleur du cœur ne peut pas être lue ; une vidéo aimée AVANT par la personne elle-même (hors mémoire du bot) ne peut donc pas être reconnue. Le mode Max éclair reste aveugle par conception (pas de lecture entre deux vidéos).
+- **Défilement plus long** : le geste habituel monte jusqu'à 14-20 % de la hauteur (avant : 26-32 %), durée un peu plus longue pour garder la même vitesse du doigt (Ultra 110-159 ms, avant 90-129). Le point de départ du doigt ne change pas.
+- **Défilement renforcé** (vidéo qui ne bouge pas) : même escalade qu'en 1.10.10 mais plus longue (arrivée 9-13 % puis 5-9 %), et **chaque niveau change la zone de départ du doigt** (centre, gauche, droite) : si une zone avalait le geste, le suivant part ailleurs.
+- **HUD « argile 3D »** : carte bombée (ombre portée, reflet en haut, ombre en bas, cadre doré qui pulse), lettres gonflées avec contour sombre, ombre et reflet, mini-graphique en creux avec barres arrondies, 3 boutons en billes d'argile (vert, bleu, rose). Même taille qu'avant (la carte ne grandit pas).
+- Non testé sur un vrai téléphone (l'aperçu du HUD n'est qu'une image approximative).
+
 ## Build et signature
 
 - Push sur `main` → GitHub Actions construit `AfreeBot.apk`.
