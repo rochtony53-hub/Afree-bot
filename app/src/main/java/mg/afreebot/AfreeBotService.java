@@ -1017,6 +1017,7 @@ public class AfreeBotService extends AccessibilityService {
                 taskOrder = TextRules.orderTasks(tasksMask, false, rnd);
             }
             planned = true;
+            proReset();
             likeRetries = 0;
             outcome = 0;
             if (taskOrder.length > 1) log("Ordre de cette vidéo : " + orderNames(taskOrder));
@@ -1027,27 +1028,7 @@ public class AfreeBotService extends AccessibilityService {
             setStatus(Lang.t("En cours : ", "Running: ") + taskNames(tasksMask));
         }
         int next = TextRules.nextTask(taskOrder, tasksMask);
-        if (next == TextRules.T_LIKE && ultraOn()) return ultraLike(root, scr);
-        if (next == TextRules.T_LIKE) {
-            boolean probing = canProbe();
-            if (probing) {
-                // Android limite les captures d'ecran (~1 toutes les 333 ms)
-                long wait = SHOT_GAP - (SystemClock.uptimeMillis() - lastShotAt);
-                if (wait > 0) return wait + 20;
-            }
-            tasksMask &= ~TextRules.T_LIKE;
-            boolean skipped = false;
-            if (rnd.nextInt(100) < prefs.likePercent()) {
-                long sig = prefs.dedupe() ? signatureOf(scr) : 0L;
-                if (probing && startProbe(root, sig)) {
-                    phase = PH_PROBE;
-                    return 120;
-                }
-                skipped = doLike(root, sig, -1f);
-            }
-            return afterLike(skipped);
-        
-        }
+        if (next == TextRules.T_LIKE) return proLike(root, scr);      // v1.10.15 : UN SEUL mode (voir proLike)
         if (next == TextRules.T_COMMENT) {
             tasksMask &= ~TextRules.T_COMMENT;
             return startComment(root, scr);
@@ -1094,6 +1075,7 @@ public class AfreeBotService extends AccessibilityService {
 
     /** Une video est passee sans aucun appui (deja aimee, ecran non reconnu, doublon...). */
     private void noteNoTap(String why) {
+        if (true) return;       // v1.10.15 : plus de mode « toujours liker » : le bot ne touche jamais un coeur deja aime
         if (!prefs.taskLike() || prefs.likePercent() < 100 || mode != Prefs.MODE_SHORTS) return;   // j'aime non voulus / partiels : rien a forcer
         noTapStreak++;
         if (!forceLike && TextRules.shouldForceLike(noTapStreak)) {
@@ -1230,6 +1212,231 @@ public class AfreeBotService extends AccessibilityService {
         }
         phase = PH_SWIPE;
         return ultraOn() ? 30 : 120;
+    }
+
+    // =====================================================================
+    //  v1.10.15 : MODE UNIQUE « pro » (remplace Ultra Max/Rapide/Sur, eclair, Turbo, rapide, « toujours liker »)
+    //  Pour chaque video : 1) attendre que le coeur soit DISPONIBLE (bouton present, actif, ecran stable, video lancee) ;
+    //  2) s'il est deja orange (couleur, bouton coche, libelle) : ne rien toucher ; 3) sinon appuyer ;
+    //  4) lire le coeur : orange = confirme ; pas orange apres 2 lectures espacees = le bouton n'etait pas pret, on rappuie
+    //  (jamais avant ~1 s : le coeur peut mettre du temps a se colorer) ; 5) seulement apres confirmation on defile.
+    //  La memoire « video deja aimee » n'est ecrite qu'apres confirmation.
+    // =====================================================================
+
+    private boolean proInit;
+    private long proStartAt, proTapAt, proSig, proKey, proCountBefore = -1L;
+    private int proTaps, proEmpty, proSteady, proStrat;
+    private boolean proSkip, enabledSeenOn;
+    private float proRatio = -1f;
+    private static final float PRO_PENDING = -5f;
+
+    private void proReset() {
+        proInit = false;
+        proTaps = 0;
+        proEmpty = 0;
+        proSteady = 0;
+        proKey = 0L;
+        proCountBefore = -1L;
+        proRatio = -1f;
+        probeToken++;                  // une lecture de couleur de la video precedente est ignoree
+        probeState = 0;
+    }
+
+    /** Couleur du coeur : PRO_PENDING = lecture en cours, -1 = illisible / indisponible, sinon la part d'orange (0..1). */
+    private float proRead(int[] hp, long sig) {
+        if (!canProbe()) return -1f;
+        long nowL = SystemClock.uptimeMillis();
+        if (probeState == 2) {
+            float r = probeRatio;
+            boolean mine = probeSig == sig;
+            probeState = 0;
+            if (mine) {
+                if (r == TextRules.RATIO_AMBIGUOUS) return -1f;
+                if (r < 0f) { registerShotFailure("illisible"); return -1f; }
+                shotFails = 0;
+                return r;
+            }
+        }
+        if (probeState == 1) {
+            if (nowL - probeStartedAt < 900) return PRO_PENDING;
+            probeToken++;
+            probeState = 0;
+            registerShotFailure("sans réponse (pro)");
+            return -1f;
+        }
+        if (SHOT_GAP - (nowL - lastShotAt) > 0) return PRO_PENDING;
+        return launchProbe(hp[0], hp[1], sig) ? PRO_PENDING : -1f;
+    }
+
+    private long proLike(AccessibilityNodeInfo root, Screen scr) {
+        long now = SystemClock.uptimeMillis();
+        long sig = signatureOf(scr);
+        if (!proInit) {
+            proInit = true;
+            proStartAt = now;
+            proSig = sig;
+            proTaps = 0;
+            proEmpty = 0;
+            proKey = 0L;
+            proSteady = 0;
+            proSkip = rnd.nextInt(100) >= prefs.likePercent();     // « probabilite de j'aime » (100 % par defaut)
+        }
+        if (proSkip) {
+            tasksMask &= ~TextRules.T_LIKE;
+            proReset();
+            return afterLike(false);
+        }
+        Targets t = findTargets(root);
+        int[] hp = heartPoint(t);
+        boolean have = prefs.hasLikeCalibration() || t.node != null || t.struct != null;
+        if (t.node != null && t.node.enabled) enabledSeenOn = true;
+        boolean enabledOk = t.node == null || t.node.enabled || !enabledSeenOn;
+        long since = now - proStartAt;
+        long sinceTap = now - proTapAt;
+        boolean verifiableDev = canProbe() || (t.node != null && t.node.checkable);
+        long dwell = verifiableDev ? TextRules.PRO_DWELL_MS : TextRules.PRO_DWELL_BLIND_MS;
+        if (heartLogN < 4 && t.node != null) {
+            heartLogN++;
+            log("Cœur lu : " + t.node.info + " actif=" + t.node.enabled + " coché=" + t.node.checked + " cochable=" + t.node.checkable
+                    + " sélectionné=" + t.node.selected + " libellé-aimé=" + likedLabelHit + " → " + (t.liked ? "DÉJÀ AIMÉ" : "pas aimé"));
+        }
+
+        // 1) pas encore pret a toucher : bouton absent / inactif / ecran qui bouge / video qui vient d'apparaitre
+        boolean ready = have && enabledOk;
+        if (proTaps == 0) {
+            long key = sig * 31L + hp[0] * 1009L + hp[1];
+            proSteady = key == proKey ? proSteady + 1 : 0;
+            proKey = key;
+            if (proSteady < 1) ready = false;                      // 2 lectures identiques de suite (video + position du coeur)
+            if (!ready || since < dwell) {
+                if (since <= TextRules.PRO_MAX_MS) {
+                    releaseTargets(t);
+                    setStatus(!have ? Lang.t("J'attends le bouton ❤…", "Waiting for the ❤ button…")
+                            : !enabledOk ? Lang.t("J'attends que le ❤ soit disponible…", "Waiting for the ❤ to be available…")
+                            : Lang.t("J'attends que la vidéo soit prête…", "Waiting for the video to be ready…"));
+                    return Math.max(60L, Math.min(160L, dwell - since));
+                }
+            }
+        } else if (sinceTap < 350) {
+            releaseTargets(t);
+            return 350 - sinceTap + 10;                            // laisser l'animation du coeur se terminer
+        }
+
+        // 2) etat du coeur : 1 = orange / aime, 0 = vide, -1 = inconnu
+        int liked = -1;
+        String why = "";
+        if (t.liked) {
+            liked = 1;
+            why = t.likedWhy;
+        } else if (t.node != null && t.node.checkable) {
+            liked = t.node.checked ? 1 : 0;
+            why = Lang.t("bouton coché", "button checked");
+        } else if (canProbe()) {
+            float r = proRead(hp, sig);
+            if (r == PRO_PENDING) {
+                releaseTargets(t);
+                return 60;
+            }
+            if (r >= 0f) {
+                proRatio = r;
+                liked = r >= likedThreshold() ? 1 : 0;
+                why = Lang.t("couleur du cœur ", "heart colour ") + pct(r);
+            }
+        }
+        if (liked < 0 && proTaps > 0 && proCountBefore >= 0L) {     // Android sans lecture de couleur : le compteur de j'aime a-t-il monte ?
+            long c = currentLikeCount();
+            if (c > proCountBefore) {
+                liked = 1;
+                why = Lang.t("compteur ", "counter ") + proCountBefore + " → " + c;
+            }
+        }
+        if (liked < 0 && proTaps == 0 && sig != 0L && prefs.hasSeen(sig)) {   // aucune lecture possible : la memoire (confirmee) fait foi
+            liked = 1;
+            why = Lang.t("déjà aimée par le bot (mémoire)", "already liked by the bot (memory)");
+        }
+        if (liked == 0 && proTaps > 0 && sinceTap >= TextRules.PRO_CONFIRM_MS) proEmpty++;
+
+        int act = TextRules.proDecide(ready, since, proTaps, sinceTap, liked, proEmpty, dwell);
+        if (act == TextRules.PRO_WAIT) {
+            releaseTargets(t);
+            setStatus(proTaps == 0 ? Lang.t("J'attends que la vidéo soit prête…", "Waiting for the video to be ready…")
+                    : Lang.t("Je vérifie que le ❤ est orange…", "Checking that the ❤ is orange…"));
+            return 120;
+        }
+        if (act == TextRules.PRO_TAP) {
+            StringBuilder how = new StringBuilder();
+            int strat = learner.choose(applicability(t));
+            boolean ok = doStrategy(strat, t, how);
+            if (!ok) {
+                ok = clickNoGesture(t.node != null ? t.node : t.struct);
+                if (ok) how.append("-> clic d'accessibilité ");
+            }
+            releaseTargets(t);
+            if (!ok) {
+                how.append("-> appui direct ");
+                lastTapAt = SystemClock.uptimeMillis();
+                Path p = new Path();
+                p.moveTo(hp[0], hp[1]);
+                ok = gesture(p, TextRules.ULTRA_TAP_MS + 20);
+            }
+            if (!ok) {
+                log("Pro : geste refusé, nouvel essai");
+                return 200;
+            }
+            if (proTaps == 0) proCountBefore = currentLikeCount();
+            proTaps++;
+            proStrat = strat;
+            proTapAt = SystemClock.uptimeMillis();
+            proEmpty = 0;
+            noteTap();
+            lastLikeSig = sig;
+            if (proTaps == 1 || proTaps >= 2) log("Pro : appui " + proTaps + " sur ❤ via " + how + "après " + (since / 100) / 10.0 + " s : je vérifie");
+            setStatus(Lang.t("Appui donné, je vérifie que le ❤ devient orange…", "Tap done, checking that the ❤ turns orange…"));
+            return 380;
+        }
+        releaseTargets(t);
+        tasksMask &= ~TextRules.T_LIKE;
+        if (act == TextRules.PRO_ALREADY) {
+            sessionUltraLiked++;
+            if (sig != 0L) prefs.markSeen(sig);
+            if (outcome != 1) outcome = 2;
+            if (sessionUltraLiked <= 5 || sessionUltraLiked % 10 == 0) {
+                log("Pro : cœur déjà aimé [" + why + "] : on ne touche pas, on défile (n°" + sessionUltraLiked + ")");
+            }
+            setStatus(Lang.t("Déjà aimée : on défile", "Already liked: scrolling"));
+            proReset();
+            return afterLike(true);
+        }
+        if (act == TextRules.PRO_CONFIRMED || act == TextRules.PRO_SENT) {
+            boolean confirmed = act == TextRules.PRO_CONFIRMED;
+            if (confirmed) {
+                noteConfirmed();
+                learner.report(proStrat, TextRules.OUT_LIKED);
+                prefs.setLikeStrategy(learner.locked());
+                if (proRatio >= 0f) prefs.learnLikedRef(proRatio);
+            } else {
+                sessionUnverified++;
+            }
+            sessionLikes++; hudNoteLike();
+            sessionUltra++;
+            prefs.addLikes(1);
+            if (sig != 0L) prefs.markSeen(sig);              // memoire ecrite APRES confirmation seulement
+            outcome = 1;
+            refreshStreak = 0;
+            log(confirmed ? "J'aime confirmé #" + sessionLikes + " (" + why + ", " + proTaps + " appui" + (proTaps > 1 ? "s" : "") + ")"
+                    : "J'aime envoyé, non vérifiable sur ce téléphone #" + sessionLikes + " (" + proTaps + " appui)");
+            proReset();
+            return afterLike(false);
+        }
+        // PRO_GIVEUP : jamais de j'aime confirme dans le delai ; la video n'est PAS memorisee comme aimee
+        if (proTaps > 0) {
+            learner.report(proStrat, TextRules.OUT_NO_EFFECT);
+            prefs.setLikeStrategy(learner.locked());
+        }
+        log("Pro : j'aime NON confirmé après " + proTaps + " appui(s) et " + (since / 1000) + " s (" + (have ? (enabledOk ? "cœur pas orange" : "bouton inactif") : "bouton introuvable")
+                + ") : vidéo suivante, non comptée");
+        proReset();
+        return afterLike(true);
     }
 
     // =====================================================================
@@ -2307,8 +2514,7 @@ public class AfreeBotService extends AccessibilityService {
         tasksMask = 0;
         swipedSince = true;
         phase = PH_LIKE;
-        long settle = ultraOn() ? TextRules.ultraSettleMs(prefs.ultraSpeed()) + rnd.nextInt(40)
-                : prefs.fastMode() ? 220 + rnd.nextInt(110) : 1200 + rnd.nextInt(600);
+        long settle = 800 + rnd.nextInt(300);        // v1.10.15 : mode unique ; la video suivante est attendue par proLike (dispo + orange)
         if (curSwipeLevel() > 0) settle += 300;                  // v1.10.10 : geste renforce : on laisse le temps a la video de changer
         noVideoRescans = 0;
         int pe = prefs.pauseEvery();
@@ -4107,6 +4313,7 @@ public class AfreeBotService extends AccessibilityService {
         String info = "";
         boolean checked;                   // bouton deja actif (j'aime deja donne)
         boolean checkable;                 // le bouton expose un etat coche / non coche
+        boolean enabled = true;            // v1.10.15 : bouton disponible (AFree le desactive tant que la video ne joue pas encore)
         boolean selected;                  // v1.10.13 : etat « selectionne » du bouton (autre facon d'exposer un coeur actif)
         int maxClickW, maxClickH;          // un ancetre cliquable plus grand est ignore
     }
@@ -4186,6 +4393,7 @@ public class AfreeBotService extends AccessibilityService {
                     f.checked = isOn(n) || (clickTarget != null && isOn(clickTarget));
                     f.checkable = n.isCheckable() || (clickTarget != null && clickTarget.isCheckable());
                     f.selected = n.isSelected() || (clickTarget != null && clickTarget.isSelected());
+                    f.enabled = n.isEnabled() && (clickTarget == null || clickTarget.isEnabled());
                     if (clickTarget != null) {
                         // Un grand conteneur cliquable (la video entiere) : cliquer dessus
                         // mettrait la video en pause au lieu d'aimer. On tapera au centre du bouton.
@@ -4998,7 +5206,6 @@ public class AfreeBotService extends AccessibilityService {
                     @Override public void onClick(View v) { toggleMenu(); }
                 });
                 row.addView(hudPauseBtn);
-                row.addView(hudSpeedBtn);
                 row.addView(menuBtn);
                 card.addView(row);
 
@@ -5113,12 +5320,7 @@ public class AfreeBotService extends AccessibilityService {
             String m;
             if (paused) m = Lang.t("PAUSE", "PAUSED");
             else if (mode != Prefs.MODE_SHORTS) m = modeName(mode);
-            else if (prefs.ultra()) {
-                int sp = prefs.ultraSpeed();
-                m = "ULTRA " + (sp == 0 ? "Max" : sp == 1 ? Lang.t("Rapide", "Fast") : Lang.t("Sûr", "Safe"))
-                        + (ultraReady() ? "" : "…");
-            } else m = prefs.turbo() ? "TURBO" : "NORMAL";
-            if (!paused && blindWasActive) m = "MAX \u00C9CLAIR";
+            else m = "PRO";
             hudTitle.setText(m);
             long sessionMs = Math.max(5000L, Math.min(60000L, SystemClock.elapsedRealtime() - sessionStartMs));
             int perMin = Math.round(hudCount(hudLike, hudLikeN, now, 60000L) * 60000f / sessionMs);

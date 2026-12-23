@@ -455,6 +455,19 @@ Constat (vidéo d'un téléphone Redmi Note 7 Pro, Android 10, stockage presque 
 - Le journal indique « Défilement renforcé niveau N (X ms) », « la vidéo ne bouge pas, elle ne sera pas retouchée » et « la vidéo défile de nouveau ».
 - Limite : non testé sur un vrai téléphone. Si le problème continue : Réglages → « Dump de l'écran » pendant que la vidéo reste bloquée, puis « Partager le dernier dump » et copier le Journal.
 
+## v1.10.15 : MODE UNIQUE « pro » (attendre le ❤ disponible, appuyer, confirmer orange, puis défiler)
+Problème (mise à jour d'AFree) : le bouton ❤ n'est **pas disponible** tant que la vidéo n'est pas lancée. Le bot appuyait trop tôt (appui ignoré), notait la vidéo comme « déjà aimée », puis défilait : aucun j'aime, et la mémoire empêchait de réessayer.
+- **Tous les modes sont supprimés** (Ultra Max / Rapide / Sûr, Max éclair, Turbo, mode rapide, « toujours liker », anti-doublons réglable) : ils sont masqués dans les Réglages et ne sont plus utilisés ; la pastille bleue de vitesse du HUD disparaît, le HUD affiche « PRO ». Les modes de travail COURTE / VIDÉO / CHAÎNE restent.
+- **Un seul fonctionnement, pour chaque vidéo (Shorts)** :
+  1. **Attendre que le ❤ soit disponible** : bouton trouvé, **actif** (`enabled`, si le téléphone l'expose), écran stable sur 2 lectures, vidéo à l'écran depuis au moins 0,8 s (1,2 s si le téléphone ne peut pas lire la couleur).
+  2. Si le ❤ est **déjà orange** (couleur, bouton coché, libellé « Unlike / Aimé… », bouton sélectionné) : on ne touche à rien.
+  3. Sinon on **appuie**, puis on **lit le ❤** : orange = **confirmé** ; pas orange = on attend **au moins 1 s** et **2 lectures** (le coloriage peut tarder, un rappui trop tôt retirerait le j'aime), puis on **rappuie** (4 appuis au plus).
+  4. **On ne défile qu'après la confirmation orange.** Si rien n'est confirmé en **14 s**, on passe à la vidéo suivante **sans la compter ni la mémoriser** (pour ne pas rester bloqué).
+- **La mémoire « vidéo déjà aimée » n'est écrite qu'après confirmation** (avant : dès l'appui).
+- Android 11+ : confirmation par la **couleur** du ❤ (capture d'écran). Android 10 : pas de lecture de couleur ; confirmation par bouton coché / compteur de j'aime ; sinon « envoyé, non vérifiable » (compté à part) après 0,8 s.
+- Le journal écrit `Pro : appui N … je vérifie`, `J'aime confirmé #…`, `Pro : j'aime NON confirmé…`, `Pro : cœur déjà aimé […]`.
+- Le défilement se fait ~0,8 s après la confirmation (puis l'attente min/max réglée). Non testé sur un vrai téléphone ni avec la version actuelle d'AFree.
+
 ## v1.10.14 : nouveau numéro WhatsApp
 - Le bouton **WhatsApp** (et le texte du numéro dans la carte Licence) utilise désormais **+261386610309** (https://wa.me/261386610309) à la place de l'ancien +261322064574. Telegram est inchangé. Rien d'autre n'est modifié.
 

@@ -26,6 +26,31 @@ final class TextRules {
             "partag", "share", "follow", "abonn"
     };
 
+    // ---- v1.10.15 : mode unique « pro » (attendre le coeur disponible, appuyer, confirmer orange, puis defiler) ----
+    static final int PRO_WAIT = 0, PRO_TAP = 1, PRO_CONFIRMED = 2, PRO_ALREADY = 3, PRO_GIVEUP = 4, PRO_SENT = 5;
+    static final long PRO_DWELL_MS = 800;          // la video doit etre a l'ecran depuis au moins 0,8 s avant le 1er appui
+    static final long PRO_DWELL_BLIND_MS = 1200;   // Android sans lecture du coeur : on laisse la video demarrer plus longtemps
+    static final long PRO_CONFIRM_MS = 1000;       // un coeur « pas orange » ne compte qu'apres 1 s (le coloriage peut tarder)
+    static final long PRO_SENT_MS = 800;           // sans aucune preuve possible : « envoye » apres 0,8 s
+    static final long PRO_MAX_MS = 14000;          // au-dela, on abandonne cette video (non comptee, non memorisee)
+    static final int PRO_MAX_TAPS = 4;
+
+    /**
+     * Decision du mode unique. ready = bouton present + actif + ecran stable ; sinceStart = ms depuis l'arrivee de la video ;
+     * taps = appuis deja donnes ; sinceTap = ms depuis le dernier ; liked = 1 orange / 0 vide / -1 inconnu ;
+     * emptyReads = lectures « vide » (au moins PRO_CONFIRM_MS apres l'appui) depuis le dernier appui.
+     */
+    static int proDecide(boolean ready, long sinceStart, int taps, long sinceTap, int liked, int emptyReads, long dwellMs) {
+        if (liked == 1) return taps > 0 ? PRO_CONFIRMED : PRO_ALREADY;
+        if (sinceStart > PRO_MAX_MS) return PRO_GIVEUP;
+        if (taps == 0) return ready && sinceStart >= dwellMs ? PRO_TAP : PRO_WAIT;
+        if (liked < 0) return sinceTap >= PRO_SENT_MS ? PRO_SENT : PRO_WAIT;          // aucune preuve possible apres l'appui
+        // coeur vide apres au moins un appui : on attend 2 lectures espacees, puis on rappuie (le bouton n'etait pas pret)
+        if (sinceTap < PRO_CONFIRM_MS || emptyReads < 2) return PRO_WAIT;
+        if (taps >= PRO_MAX_TAPS) return PRO_GIVEUP;
+        return ready ? PRO_TAP : PRO_WAIT;
+    }
+
     /** Libelles qui disent que le j'aime est DEJA donne (le bouton devient « Unlike », « Aimé », « Je n'aime plus »...). v1.10.13. */
     private static final String[] LIKED_LABELS = {
             "unlike", "liked", "already liked", "remove like", "n'aime plus", "j'aime d\u00e9j\u00e0", "d\u00e9j\u00e0 aim\u00e9",

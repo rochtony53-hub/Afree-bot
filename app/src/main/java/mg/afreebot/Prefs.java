@@ -68,10 +68,10 @@ final class Prefs {
     int pauseMaxS() { return Math.max(pauseMinS(), clamp(sp.getInt("pause_max_s", DEF_PAUSE_MAX_S), 1, 7200)); }
     // ---- Videos deja traitees (anti-doublons, memoire persistante) ----
     /** Mode Turbo (Shorts), OPTIONNEL (defaut : non) : ~1 j'aime/s, verification d'1 j'aime sur 4 seulement. */
-    boolean turbo() { return sp.getBoolean("turbo", false); }
+    boolean turbo() { return false; }                 // v1.10.15 : mode unique, plus de Turbo
     void setTurbo(boolean v) { sp.edit().putBoolean("turbo", v).apply(); }
     /** Mode Ultra (Shorts) : 1 appui sur le coeur a chaque video, sans lecture de la couleur ni verification. */
-    boolean ultra() { return sp.getBoolean("ultra", DEF_ULTRA); }
+    boolean ultra() { return false; }                 // v1.10.15 : mode unique, plus d'Ultra (Max / Rapide / Sur / eclair)
     void setUltra(boolean v) { sp.edit().putBoolean("ultra", v).apply(); }
     boolean ultraCheck() { return sp.getBoolean("ultra_check", DEF_ULTRA_CHECK); }
     void setUltraCheck(boolean v) { sp.edit().putBoolean("ultra_check", v).apply(); }
@@ -212,7 +212,7 @@ final class Prefs {
     }
     void clearLikedRef() { sp.edit().putInt("liked_ref", 0).apply(); }
 
-    boolean fastMode() { return sp.getBoolean("fast_mode", DEF_FAST_MODE); }
+    boolean fastMode() { return false; }             // v1.10.15 : mode unique, plus de mode rapide
     void setFastMode(boolean v) { sp.edit().putBoolean("fast_mode", v).apply(); }
     int entryTaps() { return clamp(sp.getInt("entry_taps", DEF_ENTRY_TAPS), 0, 3); }
 

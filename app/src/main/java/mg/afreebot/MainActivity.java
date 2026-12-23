@@ -497,6 +497,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams cbp = new LinearLayout.LayoutParams(MATCH, WRAP);
         cbp.topMargin = dp(12);
         settings.addView(cbCoord, cbp);
+        final int modesFrom = settings.getChildCount();      // v1.10.15 : ces reglages de « modes » sont masques (mode unique)
         cbFast = new CheckBox(this);
         cbFast.setText(t("Mode rapide (défilement et attente réduits)", "Fast mode (shorter scroll and wait)"));
         cbFast.setTextColor(c(R.color.text));
@@ -589,6 +590,19 @@ public class MainActivity extends Activity {
                 new int[]{c(R.color.pink), c(R.color.muted)}));
         cbUltraLook.setChecked(prefs.ultraLook());
         settings.addView(cbUltraLook, new LinearLayout.LayoutParams(MATCH, WRAP));
+        for (int mi = modesFrom; mi < settings.getChildCount(); mi++) settings.getChildAt(mi).setVisibility(View.GONE);
+        TextView proNote = new TextView(this);
+        proNote.setText(t("MODE UNIQUE : pour chaque vidéo, le bot attend que le ❤ soit disponible, vérifie s'il est déjà orange (alors il ne touche à rien), "
+                + "appuie, contrôle que le ❤ devient ORANGE, et ne défile qu'après cette confirmation. Si le ❤ n'est pas orange, il rappuie ; "
+                + "au bout de 14 s sans confirmation il passe à la vidéo suivante sans la compter.",
+                "SINGLE MODE: for each video the bot waits until the ❤ is available, checks whether it is already orange (then it touches nothing), "
+                + "taps, checks that the ❤ turns ORANGE, and only scrolls after that confirmation. If the ❤ is not orange it taps again; "
+                + "after 14 s without confirmation it moves on to the next video without counting it."));
+        proNote.setTextColor(c(R.color.muted));
+        proNote.setTextSize(12);
+        LinearLayout.LayoutParams pnp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        pnp.topMargin = dp(10);
+        settings.addView(proNote, pnp);
         cbHud = new CheckBox(this);
         cbHud.setText(t("Afficher le HUD à l'écran (pause, vitesse, action) : petit, à gauche, ne gêne jamais les appuis du bot",
                 "Show the on-screen HUD (pause, speed, action): small, on the left, never in the bot's way"));
@@ -644,6 +658,7 @@ public class MainActivity extends Activity {
                 new int[]{c(R.color.pink), c(R.color.muted)}));
         cbTurbo.setChecked(prefs.turbo());
         settings.addView(cbTurbo, new LinearLayout.LayoutParams(MATCH, WRAP));
+        cbTurbo.setVisibility(View.GONE);
         settings.addView(primaryButton(t("Enregistrer les réglages", "Save settings"), R.color.cyan, R.color.blue, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (saveSettings()) toast(t("Réglages enregistrés", "Settings saved"));

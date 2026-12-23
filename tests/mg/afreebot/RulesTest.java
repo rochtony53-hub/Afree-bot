@@ -567,6 +567,24 @@ public class RulesTest {
         check("L5: le libelle « Unlike » n'est PAS un bouton j'aime a toucher (avant : perdu puis 1re icone touchee)",
                 !TextRules.looksLikeLikeButton("unlike", "") && TextRules.looksLikedLabel("unlike", ""));
         check("L6: bouton deja aime (via libelle) => ultra saute, meme sans memoire", TextRules.ultraSkipReason(true, false, true) == TextRules.SKIP_CHECKED);
+        // v1.10.15 : mode unique « pro »
+        final long D = TextRules.PRO_DWELL_MS;
+        check("P1: video fraiche (0,3 s) : on attend, meme si le bouton est pret", TextRules.proDecide(true, 300, 0, 0, 0, 0, D) == TextRules.PRO_WAIT);
+        check("P2: bouton pas disponible (inactif / absent) : on attend, jamais d'appui", TextRules.proDecide(false, 5000, 0, 0, 0, 0, D) == TextRules.PRO_WAIT);
+        check("P3: video prete et coeur vide : appui", TextRules.proDecide(true, 900, 0, 0, 0, 0, D) == TextRules.PRO_TAP);
+        check("P4: deja orange avant tout appui : on ne touche pas", TextRules.proDecide(true, 100, 0, 0, 1, 0, D) == TextRules.PRO_ALREADY);
+        check("P5: orange apres l'appui : confirme (on peut defiler)", TextRules.proDecide(true, 1500, 1, 500, 1, 0, D) == TextRules.PRO_CONFIRMED);
+        check("P6: pas orange 0,6 s apres l'appui : on NE rappuie PAS (le coeur peut tarder)", TextRules.proDecide(true, 1500, 1, 600, 0, 1, D) == TextRules.PRO_WAIT);
+        check("P7: 1 seule lecture vide apres 1 s : on attend encore une lecture", TextRules.proDecide(true, 2500, 1, 1100, 0, 1, D) == TextRules.PRO_WAIT);
+        check("P8: 2 lectures vides apres 1 s : bouton pas pret, on rappuie", TextRules.proDecide(true, 3000, 1, 1600, 0, 2, D) == TextRules.PRO_TAP);
+        check("P9: 2 lectures vides mais bouton inactif : on attend", TextRules.proDecide(false, 3000, 1, 1600, 0, 2, D) == TextRules.PRO_WAIT);
+        check("P10: apres 4 appuis sans orange : abandon (video non comptee)", TextRules.proDecide(true, 9000, 4, 2000, 0, 2, D) == TextRules.PRO_GIVEUP);
+        check("P11: au-dela de 14 s : abandon, jamais de blocage", TextRules.proDecide(false, 14001, 0, 0, 0, 0, D) == TextRules.PRO_GIVEUP && TextRules.proDecide(true, 15000, 1, 500, 0, 0, D) == TextRules.PRO_GIVEUP);
+        check("P12: aucune preuve possible apres l'appui : « envoye » seulement apres 0,8 s", TextRules.proDecide(true, 2000, 1, 400, -1, 0, D) == TextRules.PRO_WAIT
+                && TextRules.proDecide(true, 2000, 1, 900, -1, 0, D) == TextRules.PRO_SENT);
+        check("P13: orange tardif (1,7 s) apres un rappui : confirme, pas de 3e appui", TextRules.proDecide(true, 4000, 2, 1700, 1, 0, D) == TextRules.PRO_CONFIRMED);
+        check("P14: coeur inconnu avant appui, video prete : appui (Android sans lecture)", TextRules.proDecide(true, 1300, 0, 0, -1, 0, TextRules.PRO_DWELL_BLIND_MS) == TextRules.PRO_TAP
+                && TextRules.proDecide(true, 1000, 0, 0, -1, 0, TextRules.PRO_DWELL_BLIND_MS) == TextRules.PRO_WAIT);
         System.out.println("Regles : " + total + " verifications, " + fails + " echec(s)");
         System.exit(fails == 0 ? 0 : 1);
     }
