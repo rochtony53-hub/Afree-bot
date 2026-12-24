@@ -47,6 +47,7 @@ final class LicenseManager {
     static final int A_NO_KEY = 6;
     static final int A_OLD_TOKEN = LicenseLogic.A_OLD_TOKEN;
     static final int A_NOT_BOUND = LicenseLogic.A_NOT_BOUND;
+    static final int A_PUBLIC_LONG = LicenseLogic.A_PUBLIC_LONG;
     static final int A_NO_NET = LicenseLogic.A_NO_NET;
 
     static final long DAY_MS = LicenseLogic.DAY_MS;
@@ -284,6 +285,8 @@ final class LicenseManager {
                     "This token uses an old format: this version of AfreeBot no longer accepts it. Ask the administrator for a new token (with your device code).");
             case A_NOT_BOUND: return Lang.t("Ce jeton n'est lié à aucun appareil : il n'est plus accepté. Envoyez votre code appareil (affiché dans « Licence ») à l'administrateur pour recevoir un jeton personnel.",
                     "This token is not tied to a device: it is no longer accepted. Send your device code (shown in \"License\") to the administrator to get a personal token.");
+            case A_PUBLIC_LONG: return Lang.t("Ce jeton public est trop long (31 jours maximum). Demandez à l'administrateur un jeton plus court ou un jeton personnel avec votre code appareil.",
+                    "This public token is too long (31 days maximum). Ask the administrator for a shorter one, or a personal token with your device code.");
             case A_NO_NET: return Lang.t("Connexion Internet nécessaire pour activer le jeton (vérification de la date). Connectez-vous puis réessayez.",
                     "An Internet connection is required to activate the token (date check). Connect and try again.");
             case A_DATE_PASSED: return Lang.t("Ce jeton n'est plus valable : sa date limite est dépassée. Demandez-en un nouveau.",

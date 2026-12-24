@@ -44,9 +44,18 @@ public class LicenseLogicTest {
         LicenseLogic.activate(so, tk, other, dec1, tz);
         check("autre appareil : rien d'enregistre", so.exp == 0L);
 
-        // --- PLUS DE JETON PUBLIC (sans appareil) ---
-        check("jeton sans appareil : refuse", LicenseLogic.activate(new LicenseLogic.State(), until(2, day, any), me, dec1, tz) == LicenseLogic.A_NOT_BOUND);
-        check("jeton sans appareil : rien d'enregistre", new LicenseLogic.State().exp == 0L);
+        // --- JETON PUBLIC (sans appareil) : accepte depuis 1.10.17, court (31 jours max) ---
+        LicenseLogic.State sp = new LicenseLogic.State();
+        check("jeton public court : accepte", LicenseLogic.activate(sp, until(2, day, any), me, dec1, tz) == LicenseLogic.A_OK && sp.exp != 0L);
+        long farDay = (dec1 + 40 * D) / D;
+        LicenseLogic.State sp2 = new LicenseLogic.State();
+        check("jeton public de 40 jours : refuse", LicenseLogic.activate(sp2, until(2, farDay, any), me, dec1, tz) == LicenseLogic.A_PUBLIC_LONG);
+        check("jeton public trop long : rien d'enregistre", sp2.exp == 0L);
+        long okDay = (dec1 + 30 * D) / D;
+        check("jeton public de 30 jours : accepte", LicenseLogic.activate(new LicenseLogic.State(), until(2, okDay, any), me, dec1, tz) == LicenseLogic.A_OK);
+        check("jeton public date passee : refuse", LicenseLogic.activate(new LicenseLogic.State(), until(2, (dec1 - 2 * D) / D, any), me, dec1, tz) == LicenseLogic.A_DATE_PASSED);
+        check("jeton public : meme jeton sur un autre appareil", LicenseLogic.activate(new LicenseLogic.State(), until(2, day, any), other, dec1, tz) == LicenseLogic.A_OK);
+        check("jeton lie a un appareil long : toujours accepte", LicenseLogic.activate(new LicenseLogic.State(), until(2, farDay, me), me, dec1, tz) == LicenseLogic.A_OK);
 
         // --- ANCIENS FORMATS refuses (duree apres activation, generation 1) ---
         check("duree apres activation (lie a l'appareil) : refuse", LicenseLogic.activate(new LicenseLogic.State(), duration(3, 30, me), me, dec1, tz) == LicenseLogic.A_OLD_TOKEN);
@@ -146,7 +155,7 @@ public class LicenseLogicTest {
         // precheck (sans heure ni reseau)
         check("precheck : bon jeton", LicenseLogic.precheck(tk, me) == LicenseLogic.A_OK);
         check("precheck : autre appareil", LicenseLogic.precheck(tk, other) == LicenseLogic.A_WRONG_DEVICE);
-        check("precheck : public", LicenseLogic.precheck(until(2, day, any), me) == LicenseLogic.A_NOT_BOUND);
+        check("precheck : public", LicenseLogic.precheck(until(2, day, any), me) == LicenseLogic.A_OK);
         check("precheck : ancien format", LicenseLogic.precheck(duration(3, 30, me), me) == LicenseLogic.A_OLD_TOKEN);
         // licence enregistree avant 1.9.20 (net = 0) : fonctionne comme avant
         LicenseLogic.State old = new LicenseLogic.State();

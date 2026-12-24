@@ -110,7 +110,7 @@ public class MainActivity extends Activity {
     private EditText etToken;
     private ScrollView scroll;
     // Contact de l'administrateur : WhatsApp par numero (sans le "+"), Telegram par nom d'utilisateur
-    private static final String CONTACT_NUMBER = "261386610309";
+    private static final String CONTACT_NUMBER = "261322064574";
     // Telegram : le nom d'utilisateur est plus fiable que le numero (qui depend de la confidentialite du compte)
     private static final String TELEGRAM_USER = "afreebotelegram";
     /** Rouvrir le panneau Parametres apres le rechargement de l'ecran (changement de langue). */

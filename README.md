@@ -455,6 +455,15 @@ Constat (vidéo d'un téléphone Redmi Note 7 Pro, Android 10, stockage presque 
 - Le journal indique « Défilement renforcé niveau N (X ms) », « la vidéo ne bouge pas, elle ne sera pas retouchée » et « la vidéo défile de nouveau ».
 - Limite : non testé sur un vrai téléphone. Si le problème continue : Réglages → « Dump de l'écran » pendant que la vidéo reste bloquée, puis « Partager le dernier dump » et copier le Journal.
 
+## v1.10.17 : jeton « public » de nouveau accepté (court, 31 jours maximum)
+- Un jeton **sans code appareil** (« public ») s'active de nouveau, sur n'importe quel téléphone, **à condition que sa fin soit à 31 jours au plus de l'heure en ligne** au moment de l'activation. Plus long : message « Ce jeton public est trop long (31 jours maximum) ».
+- Date limite et/ou heure limite : comme les jetons personnels (heure en ligne, anti-recul d'horloge, réinstallation sans gain de jours).
+- Jeton lié à un appareil : inchangé (code appareil obligatoire, durée libre). Anciens formats (durée, génération 1) : toujours refusés.
+- L'Admin émet ces jetons à partir de la version 2.5.2 (case « Jeton public », produit AfreeBot) ; le jeton public n'est pas envoyé au cloud et n'est pas compté comme vendu.
+
+## v1.10.16 : retour de l'ancien numéro WhatsApp
+- Le bouton **WhatsApp** (et le numéro de la carte Licence) redevient **+261322064574** ; le lien du nouveau numéro (v1.10.14) est retiré. Telegram inchangé. Le mode unique « pro » de la v1.10.15 est conservé tel quel.
+
 ## v1.10.15 : MODE UNIQUE « pro » (attendre le ❤ disponible, appuyer, confirmer orange, puis défiler)
 Problème (mise à jour d'AFree) : le bouton ❤ n'est **pas disponible** tant que la vidéo n'est pas lancée. Le bot appuyait trop tôt (appui ignoré), notait la vidéo comme « déjà aimée », puis défilait : aucun j'aime, et la mémoire empêchait de réessayer.
 - **Tous les modes sont supprimés** (Ultra Max / Rapide / Sûr, Max éclair, Turbo, mode rapide, « toujours liker », anti-doublons réglable) : ils sont masqués dans les Réglages et ne sont plus utilisés ; la pastille bleue de vitesse du HUD disparaît, le HUD affiche « PRO ». Les modes de travail COURTE / VIDÉO / CHAÎNE restent.
