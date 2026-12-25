@@ -1,6 +1,7 @@
 package mg.afreebot;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.accessibilityservice.GestureDescription;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -31,6 +32,7 @@ import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -203,6 +205,17 @@ public class AfreeBotService extends AccessibilityService {
     private int probeConfirm;            // relectures de la couleur du coeur sur une video deja vue
     private int recoverCount;            // reprises automatiques dans la fenetre courante
     private long recoverWindowAt;
+    // ---- v1.11.0 : taux de reussite, surveillance de la video, ecran allume, auto-test ----
+    final Health health = new Health();
+    private long lastNewVideoAt;
+    private long proPrevSig;
+    private int stuckResets;
+    private View keepAwakeView;
+    static volatile String lastSelfTest = "";
+    static volatile boolean selfTestPending;
+    private boolean stRunning;
+    private long stStartAt;
+    private int stNull;
     private long awaySince;              // depuis quand AFree n'est plus affiche (ecran d'accueil, plantage)
     private int listUpNeeded;            // balayages vers le haut restant a faire apres une fin de liste
     private int listEndCycles;           // fins de liste atteintes (modes Video / Chaine) : on recharge et on attend
@@ -336,7 +349,7 @@ public class AfreeBotService extends AccessibilityService {
         String line = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()) + "  " + msg;
         synchronized (LOG) {
             LOG.addLast(line);
-            while (LOG.size() > 150) LOG.removeFirst();
+            while (LOG.size() > 300) LOG.removeFirst();
         }
         Log.d(TAG, msg);
     }
@@ -364,6 +377,16 @@ public class AfreeBotService extends AccessibilityService {
         learner = new LikeLearner(prefs.likeStrategy());
         instance = this;
         status = Lang.t("Service prêt", "Service ready");
+        try {   // v1.10.18 : permet de retrouver la fenetre d'AFree meme quand Android ne la declare pas « active »
+            AccessibilityServiceInfo si = getServiceInfo();
+            if (si != null) {
+                si.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+                setServiceInfo(si);
+            }
+        } catch (Throwable t) {
+            log("Fenêtres interactives indisponibles : " + t.getMessage());
+        }
+        try { RulesSync.applyCached(prefs); RulesSync.refreshAsync(this, false); } catch (Throwable t) { log("Règles en ligne : " + t.getClass().getSimpleName()); }
         log("Service d'accessibilité connecté");
     }
 
@@ -411,6 +434,11 @@ public class AfreeBotService extends AccessibilityService {
         running = true;
         licenseCheckedAt = SystemClock.uptimeMillis();
         lastActAt = licenseCheckedAt;
+        health.resetAll();
+        lastNewVideoAt = licenseCheckedAt;
+        proPrevSig = 0L;
+        stuckResets = 0;
+        setKeepAwake(prefs.keepScreen());
         noShotNoted = false;
         idleOkUntil = 0L;
         stallResets = 0;
@@ -519,6 +547,7 @@ public class AfreeBotService extends AccessibilityService {
         if (handler != null) handler.removeCallbacks(tick);
         hideMenu();
         hideOverlay();
+        setKeepAwake(false);
         if (was) {
             status = Lang.t("Arrêté : ", "Stopped: ") + why;
             log("Tâche arrêtée : " + why);
@@ -534,6 +563,7 @@ public class AfreeBotService extends AccessibilityService {
         if (paused) {                                   // pause du HUD : on ne touche a rien, on ne declenche aucune reprise
             long t = SystemClock.uptimeMillis();
             lastActAt = t;
+            lastNewVideoAt = t;
             idleOkUntil = t + 6000L;
             setStatus(Lang.t("En pause", "Paused"));
             hudRefresh(false);
@@ -556,6 +586,247 @@ public class AfreeBotService extends AccessibilityService {
         }
         hudRefresh(false);
         if (running) handler.postDelayed(tick, Math.max(ultraOn() ? 25L : 60L, next));
+    }
+
+
+    /**
+     * v1.10.18 : la fenetre « active » d'Android est parfois nulle alors qu'AFree est bien affiche (changement de fenetre,
+     * video lourde...). On cherche alors la fenetre d'application d'AFree dans la liste des fenetres interactives.
+     */
+    private AccessibilityNodeInfo rootOrFallback(String target) {
+        AccessibilityNodeInfo r = getRootInActiveWindow();
+        if (r != null) return r;
+        try {
+            java.util.List<AccessibilityWindowInfo> ws = getWindows();
+            if (ws == null) return null;
+            for (AccessibilityWindowInfo w : ws) {
+                if (w == null || w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                AccessibilityNodeInfo wr = w.getRoot();
+                if (wr == null) continue;
+                CharSequence p = wr.getPackageName();
+                if (p != null && target.equals(p.toString())) {
+                    if (nullRoots == 0 || nullRoots % 20 == 0) log("Fenêtre d'AFree lue par la liste des fenêtres (fenêtre active indisponible)");
+                    return wr;
+                }
+                safeRecycle(wr);
+            }
+        } catch (Throwable ignored) { }
+        return null;
+    }
+
+    /** Journal : quelles fenetres Android voit-il quand l'ecran est illisible (aide au diagnostic). */
+    private void logWindows(int n) {
+        StringBuilder sb = new StringBuilder("Écran illisible (" + n + ") ; fenêtres : ");
+        try {
+            java.util.List<AccessibilityWindowInfo> ws = getWindows();
+            if (ws == null || ws.isEmpty()) {
+                sb.append("aucune");
+            } else {
+                for (AccessibilityWindowInfo w : ws) {
+                    if (w == null) continue;
+                    AccessibilityNodeInfo wr = w.getRoot();
+                    String p = "?";
+                    if (wr != null) { CharSequence c = wr.getPackageName(); p = c == null ? "?" : c.toString(); safeRecycle(wr); }
+                    sb.append("[type ").append(w.getType()).append(w.isActive() ? " actif" : "").append(w.isFocused() ? " focus" : "")
+                            .append(" ").append(p).append("] ");
+                }
+            }
+        } catch (Throwable t) {
+            sb.append("indisponible (").append(t.getClass().getSimpleName()).append(")");
+        }
+        log(sb.toString());
+    }
+
+
+    // =====================================================================
+    //  v1.11.0 : taux de reussite, ecran allume, auto-test, statistiques pour le Rapport
+    // =====================================================================
+
+    /** Enregistre le resultat d'un j'aime (true = confirme/envoye, false = abandon). Retourne true si le bot vient de s'arreter. */
+    private boolean noteOutcome(boolean ok) {
+        health.add(ok);
+        int n = health.sessionTotal();
+        if (n <= 3 || n % 10 == 0) log("Réussite du j'aime : " + health.text() + " (session " + health.sessionOk() + "/" + n + ")");
+        if (prefs.autoStopLowRate() && health.tooLow()) {
+            String t = health.text();
+            health.reset();
+            log("Taux de réussite trop bas : " + t + ". Arrêt automatique (réglage modifiable). Envoyez le Rapport.");
+            stopInternal(Lang.t("taux de réussite trop bas (" + t + ") : envoyez le Rapport", "success rate too low (" + t + "): send the Report"));
+            return true;
+        }
+        return false;
+    }
+
+    /** Garde l'ecran allume tant que le bot tourne : fenetre invisible 1x1 avec FLAG_KEEP_SCREEN_ON. */
+    private void setKeepAwake(boolean on) {
+        try {
+            WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+            if (!on) {
+                if (keepAwakeView != null) { wm.removeViewImmediate(keepAwakeView); keepAwakeView = null; }
+                return;
+            }
+            if (keepAwakeView != null) return;
+            View v = new View(this);
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(1, 1,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                            | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                    PixelFormat.TRANSLUCENT);
+            lp.gravity = Gravity.TOP | Gravity.START;
+            wm.addView(v, lp);
+            keepAwakeView = v;
+        } catch (Throwable t) {
+            keepAwakeView = null;
+            log("Écran toujours allumé indisponible : " + t.getClass().getSimpleName());
+        }
+    }
+
+    /** Pour les autres classes (RulesSync) : ecrit une ligne dans le journal. */
+    static void note(String msg) { log(msg); }
+
+    static boolean isBotRunning() { AfreeBotService s = instance; return s != null && s.running; }
+
+    /** Resume du travail en cours pour le Rapport. */
+    static String statsText() {
+        AfreeBotService s = instance;
+        if (s == null) return "service non connecté";
+        return "actif=" + s.running + ", j'aime session=" + s.sessionLikes + ", réussite=" + s.health.text()
+                + ", session ok/total=" + s.health.sessionOk() + "/" + s.health.sessionTotal()
+                + ", non vérifiés=" + s.sessionUnverified + ", déjà aimés=" + s.sessionUltraLiked + ", phase=" + s.phase
+                + ", stratégie apprise=" + (s.learner == null ? "?" : String.valueOf(s.learner.locked()));
+    }
+
+    // ---- auto-test « 1 video » : ouvre AFree, verifie l'ecran / le coeur, puis revient avec une checklist ----
+
+    static String startSelfTest() {
+        AfreeBotService s = instance;
+        if (s == null || s.handler == null) return Lang.t("Activez d'abord le service d'accessibilité", "Enable the accessibility service first");
+        return s.selfTestBegin();
+    }
+
+    private String selfTestBegin() {
+        if (running) return Lang.t("Arrêtez d'abord le bot", "Stop the bot first");
+        if (stRunning) return Lang.t("Un test est déjà en cours", "A test is already running");
+        if (prefs.targetPackage().isEmpty()) return Lang.t("Choisissez d'abord l'application AFree", "Choose the AFree app first");
+        stRunning = true;
+        stStartAt = SystemClock.uptimeMillis();
+        stNull = 0;
+        boolean ok = relaunchTarget();
+        setStatus(Lang.t("Test en cours : ouverture d'AFree…", "Test running: opening AFree…"));
+        log("Test 1 vidéo : démarrage (relance d'AFree " + (ok ? "ok" : "échec") + ")");
+        handler.removeCallbacks(stTick);
+        handler.postDelayed(stTick, 3000);
+        return null;
+    }
+
+    private final Runnable stTick = new Runnable() {
+        @Override public void run() {
+            try {
+                selfTestStep();
+            } catch (Throwable t) {
+                selfTestFinish(false, false, null, "Erreur interne du test : " + t.getClass().getSimpleName() + " " + t.getMessage(), "", "", null);
+            }
+        }
+    };
+
+    private void selfTestStep() {
+        if (!stRunning) return;
+        String target = prefs.targetPackage();
+        long el = SystemClock.uptimeMillis() - stStartAt;
+        AccessibilityNodeInfo root = rootOrFallback(target);
+        if (root == null) {
+            stNull++;
+            if (el < 15000L) { handler.postDelayed(stTick, 1000); return; }
+            logWindows(stNull);
+            selfTestFinish(false, false, null, "", "", "", null);
+            return;
+        }
+        String pkg = "";
+        Targets t = null;
+        try {
+            CharSequence c = root.getPackageName();
+            pkg = c == null ? "" : c.toString();
+            if (!target.equals(pkg)) {
+                if (el < 15000L) { handler.postDelayed(stTick, 1000); return; }
+                selfTestFinish(true, false, null, "", pkg, "", null);
+                return;
+            }
+            t = findTargets(root);
+            boolean have = t.node != null || t.struct != null;
+            boolean enabled = t.node == null || t.node.enabled;
+            if ((!have || !enabled) && el < 18000L) {          // la video peut encore charger
+                releaseTargets(t);
+                handler.postDelayed(stTick, 1000);
+                return;
+            }
+            String heart = t.node != null ? t.node.info + " actif=" + t.node.enabled + " coché=" + t.node.checked
+                    + " cochable=" + t.node.checkable : (t.struct != null ? "trouvé par la structure de l'écran" : "");
+            String state = t.liked ? "déjà aimé (" + t.likedWhy + ")" : "pas encore aimé";
+            selfTestFinish(true, true, t, "", pkg, heart, state);
+        } finally {
+            if (t != null) releaseTargets(t);
+            safeRecycle(root);
+        }
+    }
+
+    private static String mark(boolean ok) { return ok ? "✓ " : "✗ "; }
+
+    private void selfTestFinish(boolean readable, boolean foreground, Targets t, String err, String wrongPkg, String heart, String state) {
+        stRunning = false;
+        String target = prefs.targetPackage();
+        StringBuilder sb = new StringBuilder();
+        boolean good = true;
+        sb.append(mark(true)).append(Lang.t("Service d'accessibilité connecté", "Accessibility service connected")).append('\n');
+        String ver = "?";
+        try { ver = getPackageManager().getPackageInfo(target, 0).versionName; } catch (Throwable ignored) { }
+        sb.append(mark(true)).append(Lang.t("Application AFree choisie : ", "AFree app chosen: ")).append(target).append(" (").append(ver).append(")\n");
+        boolean lic = license != null && license.isActive();
+        good &= lic;
+        sb.append(mark(lic)).append(Lang.t("Licence active", "License active")).append('\n');
+        boolean gest = true;
+        try {
+            AccessibilityServiceInfo si = getServiceInfo();
+            gest = si != null && (si.getCapabilities() & AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES) != 0;
+        } catch (Throwable ignored) { }
+        good &= gest;
+        sb.append(mark(gest)).append(Lang.t("Gestes autorisés (appuis et défilements)", "Gestures allowed (taps and swipes)")).append('\n');
+        sb.append(mark(readable)).append(Lang.t("Écran d'AFree lisible", "AFree screen readable")).append(readable ? "" : Lang.t(
+                " : Android ne donne aucune fenêtre (voir Rapport, lignes « fenêtres »)", " : Android gives no window (see the Report, « fenêtres » lines)")).append('\n');
+        good &= readable;
+        if (readable) {
+            sb.append(mark(foreground)).append(Lang.t("AFree au premier plan", "AFree in the foreground"))
+                    .append(foreground ? "" : " : " + wrongPkg).append('\n');
+            good &= foreground;
+        }
+        if (foreground && t != null) {
+            boolean have = t.node != null || t.struct != null;
+            boolean enabled = t.node == null || t.node.enabled;
+            sb.append(mark(have)).append(Lang.t("Bouton ❤ trouvé", "❤ button found")).append(have ? " : " + heart : "").append('\n');
+            if (have) sb.append(enabled ? "✓ " : "✗ ").append(Lang.t("❤ disponible (actif)", "❤ available (enabled)")).append('\n');
+            good &= have && enabled;
+            if (have) sb.append("ℹ ").append(Lang.t("État du ❤ : ", "❤ state: ")).append(state).append('\n');
+            boolean verif = canProbe() || (t.node != null && t.node.checkable);
+            sb.append(verif ? "✓ " : "⚠ ").append(verif
+                    ? Lang.t("Le bot peut vérifier que le ❤ devient orange", "The bot can check that the ❤ turns orange")
+                    : Lang.t("Vérification de la couleur impossible (Android 10 ou capture désactivée) : le bot se fie au compteur", "Colour check unavailable (Android 10 or screenshots off): the bot relies on the counter")).append('\n');
+        }
+        if (!err.isEmpty()) { sb.append("✗ ").append(err).append('\n'); good = false; }
+        sb.append(prefs.hasLikeCalibration() ? "ℹ " : "ℹ ").append(Lang.t(prefs.hasLikeCalibration() ? "Calibrage du ❤ : présent" : "Calibrage du ❤ : aucun (facultatif)",
+                prefs.hasLikeCalibration() ? "❤ calibration: present" : "❤ calibration: none (optional)")).append('\n');
+        sb.append('\n').append(good
+                ? Lang.t("RÉSULTAT : PRÊT. Vous pouvez démarrer le bot.", "RESULT: READY. You can start the bot.")
+                : Lang.t("RÉSULTAT : PROBLÈME. Touchez « Partager le Rapport » et envoyez-le.", "RESULT: PROBLEM. Tap « Share the Report » and send it."));
+        lastSelfTest = sb.toString();
+        selfTestPending = true;
+        log("Test 1 vidéo terminé : " + (good ? "PRÊT" : "PROBLÈME") + "\n" + lastSelfTest);
+        setStatus(good ? Lang.t("Test terminé : prêt", "Test finished: ready") : Lang.t("Test terminé : problème", "Test finished: problem"));
+        try {
+            Intent i = new Intent(this, MainActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            startActivity(i);
+        } catch (Throwable ignored) {
+            Toast.makeText(getApplicationContext(), good ? "AfreeBot : test OK" : "AfreeBot : test en échec (ouvrez AfreeBot)", Toast.LENGTH_LONG).show();
+        }
     }
 
     /** Une etape de la boucle. Retourne le delai (ms) avant la suivante. */
@@ -597,13 +868,24 @@ public class AfreeBotService extends AccessibilityService {
             blindWasActive = false;
         }
 
-        AccessibilityNodeInfo root = getRootInActiveWindow();
+        AccessibilityNodeInfo root = rootOrFallback(target);
         if (root == null) {
             nullRoots++;
             setStatus(Lang.t("Écran illisible, nouvel essai…", "Screen unreadable, retrying…"));
-            return 1500;
+            if (nullRoots == 3 || nullRoots % 10 == 0) logWindows(nullRoots);
+            if (nullRoots == 5 || nullRoots == 12) {            // v1.10.18 : reactive la fenetre d'AFree (pas de balayage, pas d'appui)
+                boolean ok = relaunchTarget();
+                log("Écran illisible depuis " + nullRoots + " essais : AFree remis au premier plan (" + (ok ? "ok" : "échec") + ")");
+                return 2500;
+            }
+            if (nullRoots >= 20) {
+                nullRoots = 0;
+                return recover(Lang.t("l'écran d'AFree reste illisible", "the AFree screen stays unreadable"));
+            }
+            return 1000;
         }
         try {
+            if (nullRoots >= 3) log("Écran de nouveau lisible après " + nullRoots + " essais");
             nullRoots = 0;
             CharSequence pkgCs = root.getPackageName();
             String pkg = pkgCs == null ? "" : pkgCs.toString();
@@ -808,11 +1090,40 @@ public class AfreeBotService extends AccessibilityService {
         boolean listPhase = phase == PH_L_LIST || phase == PH_L_BACK;
         if (!listPhase && phase != PH_LIKE && phase != PH_PROBE && phase != PH_VERIFY && phase != PH_SWIPE) return false;
         if (now < idleOkUntil || gestureBusy) return false;
+        // v1.11.0 : des gestes partent mais la video ne change jamais (defilement sans effet) : on force le changement
+        if (!listPhase && mode == Prefs.MODE_SHORTS && prefs.taskLike() && lastNewVideoAt != 0L && now - lastNewVideoAt > 90000L) {
+            stuckResets++;
+            lastNewVideoAt = now - 45000L;                                  // nouveau controle dans 45 s
+            log("Même vidéo depuis plus de 90 s : on force le défilement (" + stuckResets + "/3)");
+            planned = false;
+            tasksMask = 0;
+            vPending = false;
+            vStage = 0;
+            proReset();
+            if (stuckResets >= 3) {
+                stuckResets = 0;
+                lastNewVideoAt = now;
+                recover(Lang.t("la vidéo ne change plus", "the video no longer changes"));
+                return true;
+            }
+            if (stuckResets == 2) relaunchTarget();
+            phase = PH_SWIPE;
+            return true;
+        }
         long limit = Math.max(20000L, prefs.maxDelayMs() * 2L + 10000L);
         if (now - lastActAt < limit) return false;
         int n = stallResets + 1;
         log("Aucune action depuis " + ((now - lastActAt) / 1000) + " s : on relance le travail sur cet écran (" + n + ")");
         lastActAt = now;
+        if (n >= 6) {                                                       // v1.11.0 : escalade
+            stallResets = 0;
+            recover(Lang.t("aucun progrès après " + n + " relances", "no progress after " + n + " restarts"));
+            return true;
+        }
+        if (n >= 3 && n % 2 == 1) {
+            boolean ok = relaunchTarget();
+            log("Blocage persistant : AFree remis au premier plan (" + (ok ? "ok" : "échec") + ")");
+        }
         planned = false;
         tasksMask = 0;
         vPending = false;
@@ -1275,6 +1586,8 @@ public class AfreeBotService extends AccessibilityService {
             proInit = true;
             proStartAt = now;
             proSig = sig;
+            if (sig == 0L || sig != proPrevSig) { lastNewVideoAt = now; stuckResets = 0; }     // v1.11.0 : une nouvelle video est arrivee
+            proPrevSig = sig;
             proTaps = 0;
             proEmpty = 0;
             proKey = 0L;
@@ -1426,6 +1739,7 @@ public class AfreeBotService extends AccessibilityService {
             log(confirmed ? "J'aime confirmé #" + sessionLikes + " (" + why + ", " + proTaps + " appui" + (proTaps > 1 ? "s" : "") + ")"
                     : "J'aime envoyé, non vérifiable sur ce téléphone #" + sessionLikes + " (" + proTaps + " appui)");
             proReset();
+            if (noteOutcome(true)) return 1000;
             return afterLike(false);
         }
         // PRO_GIVEUP : jamais de j'aime confirme dans le delai ; la video n'est PAS memorisee comme aimee
@@ -1436,6 +1750,7 @@ public class AfreeBotService extends AccessibilityService {
         log("Pro : j'aime NON confirmé après " + proTaps + " appui(s) et " + (since / 1000) + " s (" + (have ? (enabledOk ? "cœur pas orange" : "bouton inactif") : "bouton introuvable")
                 + ") : vidéo suivante, non comptée");
         proReset();
+        if (noteOutcome(false)) return 1000;
         return afterLike(true);
     }
 

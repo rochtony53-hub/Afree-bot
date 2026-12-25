@@ -455,6 +455,22 @@ Constat (vidéo d'un téléphone Redmi Note 7 Pro, Android 10, stockage presque 
 - Le journal indique « Défilement renforcé niveau N (X ms) », « la vidéo ne bouge pas, elle ne sera pas retouchée » et « la vidéo défile de nouveau ».
 - Limite : non testé sur un vrai téléphone. Si le problème continue : Réglages → « Dump de l'écran » pendant que la vidéo reste bloquée, puis « Partager le dernier dump » et copier le Journal.
 
+## v1.11.0 : fiabilité (Rapport, Test 1 vidéo, surveillance, taux de réussite, règles en ligne, longue durée)
+- **Rapport** : bouton « Partager le Rapport » (et « Copier ») : version d'AfreeBot, téléphone, Android, version d'AFree, réglages, compteurs, taux de réussite, dernier test, début du dernier dump, 220 dernières lignes du journal. Tout jeton de licence est masqué automatiquement.
+- **Test 1 vidéo** : ouvre AFree et vérifie : service connecté, licence, gestes autorisés, écran lisible, AFree au premier plan, ❤ trouvé et disponible, état du ❤, vérification de la couleur possible ou non. Résultat ✓/✗ + « PRÊT / PROBLÈME » dans une fenêtre, avec bouton Rapport. Il ne touche à aucun bouton (lecture seule).
+- **Surveillance renforcée** : (1) aucune action → relance du travail, 3e et 5e fois AFree remis au premier plan, 6e fois reprise automatique ; (2) **même vidéo depuis 90 s** alors que des gestes partent → défilement forcé, puis relance d'AFree, puis reprise automatique.
+- **Taux de réussite** : sur les 15 dernières vidéos, j'aime confirmé/envoyé ÷ (confirmé + envoyé + abandonné) ; « déjà aimé » n'est pas compté. En dessous de **60 %** (au moins 10 vidéos) le bot **s'arrête** avec le message correspondant. Case à décocher dans « Fiabilité ». Le taux est écrit dans le journal et dans le Rapport.
+- **Règles en ligne (`rules.json`)** : AfreeBot télécharge `rules.json` (dépôt `Afree-bot`, branche `main`, HTTPS) au plus toutes les 6 h et **ajoute** ses mots aux listes intégrées : `like_words`, `not_like_words`, `liked_labels`, `ad_words` (3 à 40 caractères, 60 par liste, 20 Ko maximum). Rien n'est jamais remplacé ni exécuté ; fichier invalide = ignoré. Pour corriger un libellé après une mise à jour d'AFree : modifiez `rules.json`, augmentez `version`, poussez sur GitHub. Case et bouton « Mettre à jour maintenant » dans « Fiabilité ».
+- **Longue durée** : l'écran reste allumé pendant que le bot travaille (case) ; bouton batterie « sans restriction » (demande directe) ; bouton « Démarrage automatique » (Xiaomi/Redmi/Poco, Oppo, Huawei, Vivo, sinon infos de l'app) ; guide (verrouiller l'app dans les récents, Samsung…). Permission ajoutée : `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`.
+- Non essayé sur un vrai téléphone. Tests JVM : Règles 298, Licence 73, Fiabilité 36 (Health, RulesJson, Rapport/masquage, mots ajoutés).
+
+## v1.10.18 : « Écran illisible » (fenêtre d'AFree introuvable)
+- Cause : le message « Écran illisible, nouvel essai… » apparaît quand Android ne donne **aucune fenêtre active** au bot (`getRootInActiveWindow()` = null) alors qu'AFree est bien affiché. Sans fenêtre, le bot ne voit ni le ❤ ni le compteur : il ne peut ni aimer ni confirmer.
+- Correctif 1 : le service demande aussi la lecture des **fenêtres interactives** ; si la fenêtre active est nulle, le bot cherche la fenêtre d'application d'AFree dans la liste des fenêtres et la lit.
+- Correctif 2 (si toujours illisible) : essais toutes les 1 s ; au 5e et au 12e essai, **AFree est remis au premier plan** (aucun appui ni balayage) ; au 20e (~25 s), reprise automatique (déjà existante : max 6 en 10 min).
+- Journal : au 3e essai puis tous les 10 essais, la liste des fenêtres vues par Android est écrite (« Écran illisible (n) ; fenêtres : [type … actif … paquet] ») ; « Écran de nouveau lisible après n essais » quand ça revient. Envoyez ces lignes si ça persiste.
+- Non essayé sur un vrai téléphone. Le mode pro n'a pas changé : il ne défile qu'après un j'aime confirmé, ou après 14 s sans pouvoir l'obtenir (écran illisible = pas de j'aime possible).
+
 ## v1.10.17 : jeton « public » de nouveau accepté (court, 31 jours maximum)
 - Un jeton **sans code appareil** (« public ») s'active de nouveau, sur n'importe quel téléphone, **à condition que sa fin soit à 31 jours au plus de l'heure en ligne** au moment de l'activation. Plus long : message « Ce jeton public est trop long (31 jours maximum) ».
 - Date limite et/ou heure limite : comme les jetons personnels (heure en ligne, anti-recul d'horloge, réinstallation sans gain de jours).

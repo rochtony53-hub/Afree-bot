@@ -10,6 +10,25 @@ final class TextRules {
 
     private TextRules() {}
 
+    // ---- v1.11.0 : mots AJOUTES en ligne (rules.json), jamais en remplacement des listes integrees ----
+    private static final String[] NONE = new String[0];
+    private static volatile String[] xLike = NONE, xNotLike = NONE, xLiked = NONE, xAd = NONE;
+
+    static void setExtras(String[] like, String[] notLike, String[] liked, String[] ad) {
+        xLike = like == null ? NONE : like;
+        xNotLike = notLike == null ? NONE : notLike;
+        xLiked = liked == null ? NONE : liked;
+        xAd = ad == null ? NONE : ad;
+    }
+
+    static int extrasCount() { return xLike.length + xNotLike.length + xLiked.length + xAd.length; }
+
+    private static boolean hasAny(String s, String[] a, String[] extra) {
+        for (String w : a) if (s.contains(w)) return true;
+        for (String w : extra) if (s.contains(w)) return true;
+        return false;
+    }
+
     /** Mots qui designent un bouton "j'aime". */
     private static final String[] LIKE_WORDS = {
             "j'aime", "jaime", "like", "aimer", "love", "me gusta", "tiako",
@@ -66,10 +85,7 @@ final class TextRules {
         if (s == null || s.isEmpty() || s.length() > maxLen) return false;
         if (s.contains("dislike") || s.contains("n'aime pas") || s.contains("comment") || s.contains("partag") || s.contains("share")) return false;
         if (s.startsWith("aim\u00e9 par") || s.startsWith("liked by")) return false;      // « Aimé par X » : legende, pas le bouton
-        for (String w : LIKED_LABELS) {
-            if (s.contains(w)) return true;
-        }
-        return false;
+        return hasAny(s, LIKED_LABELS, xLiked);
     }
 
     /** Normalise : null-safe, apostrophes typographiques, minuscules. */
@@ -90,15 +106,8 @@ final class TextRules {
 
     private static boolean candidate(String s, int maxLen) {
         if (s == null || s.isEmpty() || s.length() > maxLen) return false;
-        boolean positive = false;
-        for (String w : LIKE_WORDS) {
-            if (s.contains(w)) { positive = true; break; }
-        }
-        if (!positive) return false;
-        for (String w : NOT_LIKE_WORDS) {
-            if (s.contains(w)) return false;
-        }
-        return true;
+        if (!hasAny(s, LIKE_WORDS, xLike)) return false;
+        return !hasAny(s, NOT_LIKE_WORDS, xNotLike);
     }
 
     /** Vrai si le libelle (normalise) est l'onglet "Shorts". */
@@ -651,8 +660,7 @@ final class TextRules {
     static boolean isAdLabel(String s) {
         if (s == null || s.isEmpty() || s.length() > 40) return false;
         if ("ad".equals(s) || "ads".equals(s) || "pub".equals(s)) return true;
-        for (String w : AD_WORDS) if (s.contains(w)) return true;
-        return false;
+        return hasAny(s, AD_WORDS, xAd);
     }
 
     static boolean isAdScreen(java.util.List<String> texts) {

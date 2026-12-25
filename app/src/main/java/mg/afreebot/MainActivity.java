@@ -93,6 +93,8 @@ public class MainActivity extends Activity {
     private CheckBox cbUltraLook;
     private CheckBox cbUltraBlind;
     private CheckBox cbHud;
+    private TextView tvReliab;
+    private TextView tvRules;
     private boolean syncingUi;
     private RadioGroup rgUltraSpeed;
     private final RadioButton[] rbUltra = new RadioButton[3];
@@ -196,6 +198,10 @@ public class MainActivity extends Activity {
         syncUltraUi();
         refresh();
         maybeShowRestrictedHelp();
+        if (AfreeBotService.selfTestPending) {
+            AfreeBotService.selfTestPending = false;
+            showSelfTestDialog();
+        }
         ui.removeCallbacks(refresher);
         ui.postDelayed(refresher, 1000);
     }
@@ -432,6 +438,7 @@ public class MainActivity extends Activity {
         root.addView(stateCard);
 
         root.addView(buildTasksCard());
+        root.addView(buildReliabilityCard());
         // ---- Carte : outils ----
         LinearLayout actions = card();
         actions.addView(sectionTitle(t("Outils", "Tools"), R.color.cyan));
@@ -1378,6 +1385,7 @@ public class MainActivity extends Activity {
     // =====================================================================
 
     private void refresh() {
+        updateReliability();
         boolean enabled = isServiceEnabled();
         boolean connected = AfreeBotService.isConnected();
         boolean running = AfreeBotService.isRunning();
@@ -1602,6 +1610,206 @@ public class MainActivity extends Activity {
         } catch (Throwable t) {
             toast(t("Impossible d'ouvrir les infos de l'app", "Cannot open the app info"));
         }
+    }
+
+
+    // =====================================================================
+    //  v1.11.0 : fiabilite (Rapport, test, taux de reussite, regles en ligne, longue duree)
+    // =====================================================================
+
+    private CheckBox optionBox(String label, boolean checked, int accentRes, android.widget.CompoundButton.OnCheckedChangeListener l) {
+        CheckBox cb = new CheckBox(this);
+        cb.setText(label);
+        cb.setTextColor(c(R.color.text));
+        cb.setTextSize(13);
+        cb.setButtonTintList(new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{c(accentRes), c(R.color.muted)}));
+        cb.setChecked(checked);
+        cb.setOnCheckedChangeListener(l);
+        return cb;
+    }
+
+    private LinearLayout buildReliabilityCard() {
+        LinearLayout card = card();
+        card.addView(sectionTitle(t("Fiabilité et longue durée", "Reliability and long runs"), R.color.green));
+        tvReliab = text("", 13, R.color.text, false);
+        tvReliab.setPadding(0, dp(4), 0, dp(6));
+        card.addView(tvReliab);
+        card.addView(primaryButton(t("Test 1 vidéo (vérifier que tout marche)", "1-video test (check that everything works)"), R.color.green, R.color.cyan, new View.OnClickListener() {
+            @Override public void onClick(View v) { onSelfTest(); }
+        }));
+        card.addView(outlineButton(t("Partager le Rapport (à envoyer en cas de problème)", "Share the Report (send it if something is wrong)"), R.color.blue, new View.OnClickListener() {
+            @Override public void onClick(View v) { shareReport(); }
+        }));
+        card.addView(ghostButton(t("Copier le Rapport", "Copy the Report"), new View.OnClickListener() {
+            @Override public void onClick(View v) { copyReport(); }
+        }));
+        card.addView(optionBox(t("Arrêt automatique si le taux de réussite du j'aime est trop bas (moins de 60 % sur 15 vidéos)",
+                "Stop automatically when the like success rate is too low (under 60 % over 15 videos)"),
+                prefs.autoStopLowRate(), R.color.green, new android.widget.CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) { prefs.setAutoStopLowRate(on); }
+                }), new LinearLayout.LayoutParams(MATCH, WRAP));
+        card.addView(optionBox(t("Garder l'écran allumé pendant que le bot travaille", "Keep the screen on while the bot works"),
+                prefs.keepScreen(), R.color.green, new android.widget.CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) { prefs.setKeepScreen(on); }
+                }), new LinearLayout.LayoutParams(MATCH, WRAP));
+        card.addView(optionBox(t("Règles de reconnaissance mises à jour en ligne (ajoute seulement des mots, sans nouvel APK)",
+                "Recognition rules updated online (only adds words, no new APK)"),
+                prefs.rulesOnline(), R.color.green, new android.widget.CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) { prefs.setRulesOnline(on); }
+                }), new LinearLayout.LayoutParams(MATCH, WRAP));
+        tvRules = text("", 12, R.color.muted, false);
+        tvRules.setPadding(0, dp(2), 0, dp(4));
+        card.addView(tvRules);
+        card.addView(outlineButton(t("Mettre à jour les règles maintenant", "Update the rules now"), R.color.cyan, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                RulesSync.refreshAsync(MainActivity.this, true);
+                toast(t("Mise à jour demandée…", "Update requested…"));
+            }
+        }));
+        card.addView(sectionTitle(t("Préparer le téléphone (longues heures)", "Prepare the phone (long runs)"), R.color.amber));
+        card.addView(outlineButton(t("Batterie : autoriser sans restriction", "Battery: allow without restriction"), R.color.amber, new View.OnClickListener() {
+            @Override public void onClick(View v) { requestBatteryExemption(); }
+        }));
+        card.addView(outlineButton(t("Démarrage automatique (Xiaomi / Redmi / Poco)", "Autostart (Xiaomi / Redmi / Poco)"), R.color.amber, new View.OnClickListener() {
+            @Override public void onClick(View v) { openAutostart(); }
+        }));
+        card.addView(ghostButton(t("Guide : éviter que le téléphone arrête le bot", "Guide: stop the phone from killing the bot"), new View.OnClickListener() {
+            @Override public void onClick(View v) { showLongRunGuide(); }
+        }));
+        return card;
+    }
+
+    private boolean batteryUnrestricted() {
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+            return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void updateReliability() {
+        if (tvReliab == null) return;
+        boolean acc = AfreeBotService.isConnected();
+        boolean bat = batteryUnrestricted();
+        boolean app = !prefs.targetPackage().isEmpty();
+        tvReliab.setText((acc ? "✓ " : "✗ ") + t("Accessibilité", "Accessibility") + "   "
+                + (app ? "✓ " : "✗ ") + t("Application AFree choisie", "AFree app chosen") + "\n"
+                + (bat ? "✓ " : "✗ ") + t("Batterie sans restriction", "Battery unrestricted") + "   "
+                + (prefs.keepScreen() ? "✓ " : "✗ ") + t("Écran allumé pendant le bot", "Screen on while running"));
+        tvRules.setText(t("Règles en ligne : ", "Online rules: ") + RulesSync.statusText(prefs));
+    }
+
+    private void onSelfTest() {
+        String err = AfreeBotService.startSelfTest();
+        if (err != null) {
+            toast(err);
+            return;
+        }
+        toast(t("Test lancé : AFree s'ouvre, patientez environ 15 secondes", "Test started: AFree opens, wait about 15 seconds"));
+        String pkg = prefs.targetPackage();
+        Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+        if (launch != null) {
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try { startActivity(launch); } catch (Throwable ignored) { }
+        }
+    }
+
+    private void showSelfTestDialog() {
+        String msg = AfreeBotService.lastSelfTest;
+        if (msg == null || msg.isEmpty()) return;
+        new AlertDialog.Builder(this)
+                .setTitle(t("Résultat du test 1 vidéo", "1-video test result"))
+                .setMessage(msg)
+                .setPositiveButton(t("Partager le Rapport", "Share the Report"), new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { shareReport(); }
+                })
+                .setNegativeButton(t("Fermer", "Close"), null)
+                .show();
+    }
+
+    private void shareReport() {
+        try {
+            String text = ReportCollector.build(this, prefs);
+            copyToClipboard("AfreeBot Rapport", text);
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_SUBJECT, "AfreeBot Rapport");
+            send.putExtra(Intent.EXTRA_TEXT, text);
+            startActivity(Intent.createChooser(send, t("Envoyer le Rapport", "Send the Report")));
+        } catch (Throwable e) {
+            toast(t("Rapport impossible : ", "Report failed: ") + e.getClass().getSimpleName());
+        }
+    }
+
+    private void copyReport() {
+        try {
+            copyToClipboard("AfreeBot Rapport", ReportCollector.build(this, prefs));
+            toast(t("Rapport copié : collez-le dans WhatsApp", "Report copied: paste it into WhatsApp"));
+        } catch (Throwable e) {
+            toast(t("Rapport impossible : ", "Report failed: ") + e.getClass().getSimpleName());
+        }
+    }
+
+    private void copyToClipboard(String label, String text) {
+        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText(label, text));
+    }
+
+    private void requestBatteryExemption() {
+        if (batteryUnrestricted()) {
+            toast(t("Déjà sans restriction ✓", "Already unrestricted ✓"));
+            return;
+        }
+        try {
+            startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
+        } catch (Throwable t) {
+            openBatterySettings();
+        }
+    }
+
+    private void openAutostart() {
+        String[][] targets = {
+                {"com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"},
+                {"com.miui.securitycenter", "com.miui.powercenter.PowerSettings"},
+                {"com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"},
+                {"com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"},
+                {"com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"},
+        };
+        for (String[] tg : targets) {
+            try {
+                Intent i = new Intent();
+                i.setComponent(new ComponentName(tg[0], tg[1]));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+                return;
+            } catch (Throwable ignored) { }
+        }
+        toast(t("Écran introuvable sur ce téléphone : ouverture des infos de l'app (cherchez « Démarrage automatique »)",
+                "Screen not found on this phone: opening the app info (look for « Autostart »)"));
+        openAppInfo();
+    }
+
+    private void showLongRunGuide() {
+        new AlertDialog.Builder(this)
+                .setTitle(t("Pour que le bot tourne longtemps", "To keep the bot running for hours"))
+                .setMessage(t(
+                        "1. Batterie : « autoriser sans restriction » (bouton ci-dessus), puis dans Réglages > Batterie > AfreeBot : « Aucune restriction ».\n\n"
+                                + "2. Xiaomi / Redmi / Poco : Sécurité > Applications > Autorisations > Démarrage automatique : activer AfreeBot (bouton ci-dessus).\n\n"
+                                + "3. Ouvrez les applications récentes, appuyez longuement sur la carte d'AfreeBot et touchez « Verrouiller » (cadenas) : le téléphone ne la fermera plus.\n\n"
+                                + "4. Samsung : Batterie > Limites d'utilisation en arrière-plan > Applications jamais en veille : ajoutez AfreeBot.\n\n"
+                                + "5. Gardez « Garder l'écran allumé » coché et le téléphone branché pour les longues séances.\n\n"
+                                + "6. Désactivez l'économiseur de batterie pendant que le bot travaille.",
+                        "1. Battery: « allow without restriction » (button above), then Settings > Battery > AfreeBot: « No restrictions ».\n\n"
+                                + "2. Xiaomi / Redmi / Poco: Security > Apps > Permissions > Autostart: enable AfreeBot (button above).\n\n"
+                                + "3. Open recent apps, long-press the AfreeBot card and tap « Lock » (padlock): the phone will no longer close it.\n\n"
+                                + "4. Samsung: Battery > Background usage limits > Never sleeping apps: add AfreeBot.\n\n"
+                                + "5. Keep « Keep the screen on » ticked and the phone plugged in for long sessions.\n\n"
+                                + "6. Turn the battery saver off while the bot is working."))
+                .setPositiveButton("OK", null)
+                .show();
     }
 
     private void openBatterySettings() {

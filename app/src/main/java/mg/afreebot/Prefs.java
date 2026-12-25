@@ -86,6 +86,18 @@ final class Prefs {
     void setHud(boolean v) { sp.edit().putBoolean("hud", v).apply(); }
     int ultraSpeed() { return TextRules.ultraSpeed(sp.getInt("ultra_speed", DEF_ULTRA_SPEED)); }
     void setUltraSpeed(int v) { sp.edit().putInt("ultra_speed", TextRules.ultraSpeed(v)).apply(); }
+    // v1.11.0
+    boolean autoStopLowRate() { return sp.getBoolean("auto_stop_rate", true); }
+    void setAutoStopLowRate(boolean v) { sp.edit().putBoolean("auto_stop_rate", v).apply(); }
+    boolean keepScreen() { return sp.getBoolean("keep_screen", true); }
+    void setKeepScreen(boolean v) { sp.edit().putBoolean("keep_screen", v).apply(); }
+    boolean rulesOnline() { return sp.getBoolean("rules_online", true); }
+    void setRulesOnline(boolean v) { sp.edit().putBoolean("rules_online", v).apply(); }
+    String rulesJson() { return sp.getString("rules_json", ""); }
+    long rulesFetchedAt() { return sp.getLong("rules_fetched_at", 0L); }
+    void saveRules(String json, long at) { sp.edit().putString("rules_json", json == null ? "" : json).putLong("rules_fetched_at", at).apply(); }
+    void touchRulesFetch(long at) { sp.edit().putLong("rules_fetched_at", at).apply(); }
+
     boolean dedupe() { return sp.getBoolean("dedupe", true); }
     void setDedupe(boolean v) { sp.edit().putBoolean("dedupe", v).apply(); }
 

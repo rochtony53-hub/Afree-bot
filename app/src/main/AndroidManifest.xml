@@ -3,6 +3,7 @@
 
     <!-- Lecture de l'heure en ligne (en-tete HTTP Date) pour la date de licence ; aucune donnee n'est envoyee -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- Android 11+ : permet de lister les applications lancables (choix d AFree) -->
     <queries>
