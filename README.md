@@ -455,6 +455,13 @@ Constat (vidéo d'un téléphone Redmi Note 7 Pro, Android 10, stockage presque 
 - Le journal indique « Défilement renforcé niveau N (X ms) », « la vidéo ne bouge pas, elle ne sera pas retouchée » et « la vidéo défile de nouveau ».
 - Limite : non testé sur un vrai téléphone. Si le problème continue : Réglages → « Dump de l'écran » pendant que la vidéo reste bloquée, puis « Partager le dernier dump » et copier le Journal.
 
+## v1.11.1 : flow « j'aime d'abord, puis défilement immédiat » (demandé)
+- **On attend le ❤ aussi longtemps qu'il faut** (secondes ou minutes) : plus d'abandon au bout de 14 s, plus d'abandon après 4 appuis. Tant que le j'aime n'est pas fait (ou que la vidéo est déjà aimée), **le bot ne défile JAMAIS**. Le journal écrit « Pro : j'attends toujours le j'aime… » toutes les 60 s (avec la raison : bouton ❤ introuvable / inactif / écran pas stable).
+- **Défilement ~0,1 s après le j'aime** (confirmé orange, ou déjà aimé) : délai plafonné à 0,1 s puis défilement (avant : délai des Réglages + 0,12 s).
+- Après 4 appuis sans ❤ orange : pas de rafale, une nouvelle série d'appuis toutes les 20 s.
+- Le chien de garde n'interrompt plus l'attente du j'aime ; le « défilement forcé après 90 s sur la même vidéo » ne joue que lorsque le j'aime est déjà fait et que le défilement reste sans effet.
+- Limites : Android qui ne permet pas de lire la couleur du ❤ : l'appui est considéré « envoyé » 0,8 s après (comme avant, non vérifiable). Une vidéo dont le ❤ n'existe jamais (j'aime désactivé) bloque le bot jusqu'à intervention : voir le journal.
+
 ## v1.11.0 : fiabilité (Rapport, Test 1 vidéo, surveillance, taux de réussite, règles en ligne, longue durée)
 - **Rapport** : bouton « Partager le Rapport » (et « Copier ») : version d'AfreeBot, téléphone, Android, version d'AFree, réglages, compteurs, taux de réussite, dernier test, début du dernier dump, 220 dernières lignes du journal. Tout jeton de licence est masqué automatiquement.
 - **Test 1 vidéo** : ouvre AFree et vérifie : service connecté, licence, gestes autorisés, écran lisible, AFree au premier plan, ❤ trouvé et disponible, état du ❤, vérification de la couleur possible ou non. Résultat ✓/✗ + « PRÊT / PROBLÈME » dans une fenêtre, avec bouton Rapport. Il ne touche à aucun bouton (lecture seule).

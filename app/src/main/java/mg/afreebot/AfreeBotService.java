@@ -1091,7 +1091,7 @@ public class AfreeBotService extends AccessibilityService {
         if (!listPhase && phase != PH_LIKE && phase != PH_PROBE && phase != PH_VERIFY && phase != PH_SWIPE) return false;
         if (now < idleOkUntil || gestureBusy) return false;
         // v1.11.0 : des gestes partent mais la video ne change jamais (defilement sans effet) : on force le changement
-        if (!listPhase && mode == Prefs.MODE_SHORTS && prefs.taskLike() && lastNewVideoAt != 0L && now - lastNewVideoAt > 90000L) {
+        if (phase == PH_SWIPE && mode == Prefs.MODE_SHORTS && prefs.taskLike() && lastNewVideoAt != 0L && now - lastNewVideoAt > 90000L) {   // v1.11.1 : seulement apres un j'aime fait (jamais pendant l'attente du j'aime)
             stuckResets++;
             lastNewVideoAt = now - 45000L;                                  // nouveau controle dans 45 s
             log("Même vidéo depuis plus de 90 s : on force le défilement (" + stuckResets + "/3)");
@@ -1522,7 +1522,7 @@ public class AfreeBotService extends AccessibilityService {
             return 250;
         }
         phase = PH_SWIPE;
-        return ultraOn() ? 30 : 120;
+        return ultraOn() || outcome == 1 || outcome == 2 ? 30 : 120;       // v1.11.1 : j'aime fait (ou deja la) : on defile tout de suite
     }
 
     // =====================================================================
@@ -1540,6 +1540,7 @@ public class AfreeBotService extends AccessibilityService {
     private boolean proSkip, enabledSeenOn;
     private float proRatio = -1f;
     private static final float PRO_PENDING = -5f;
+    private long proWaitLogAt;
 
     private void proReset() {
         proInit = false;
@@ -1622,13 +1623,17 @@ public class AfreeBotService extends AccessibilityService {
             proKey = key;
             if (proSteady < 1) ready = false;                      // 2 lectures identiques de suite (video + position du coeur)
             if (!ready || since < dwell) {
-                if (since <= TextRules.PRO_MAX_MS) {
-                    releaseTargets(t);
-                    setStatus(!have ? Lang.t("J'attends le bouton ❤…", "Waiting for the ❤ button…")
-                            : !enabledOk ? Lang.t("J'attends que le ❤ soit disponible…", "Waiting for the ❤ to be available…")
-                            : Lang.t("J'attends que la vidéo soit prête…", "Waiting for the video to be ready…"));
-                    return Math.max(60L, Math.min(160L, dwell - since));
+                // v1.11.1 : on attend AUSSI LONGTEMPS QU'IL FAUT (secondes ou minutes) : jamais de defilement tant que le j'aime n'est pas fait
+                releaseTargets(t);
+                idleOkUntil = now + 10000L;                          // attente voulue : le chien de garde n'intervient pas
+                setStatus(!have ? Lang.t("J'attends le bouton ❤…", "Waiting for the ❤ button…")
+                        : !enabledOk ? Lang.t("J'attends que le ❤ soit disponible…", "Waiting for the ❤ to be available…")
+                        : Lang.t("J'attends que la vidéo soit prête…", "Waiting for the video to be ready…"));
+                if (since >= 30000L && now - proWaitLogAt >= 60000L) {
+                    proWaitLogAt = now;
+                    log("Pro : j'attends toujours le j'aime de cette vidéo (" + (since / 1000) + " s) : " + (!have ? "bouton ❤ introuvable" : !enabledOk ? "bouton ❤ inactif" : "écran pas stable") + " ; je ne défile pas");
                 }
+                return since < 5000L ? Math.max(60L, Math.min(160L, dwell - since)) : since < 30000L ? 250L : 500L;
             }
         } else if (sinceTap < 350) {
             releaseTargets(t);
@@ -1672,6 +1677,11 @@ public class AfreeBotService extends AccessibilityService {
         int act = TextRules.proDecide(ready, since, proTaps, sinceTap, liked, proEmpty, dwell);
         if (act == TextRules.PRO_WAIT) {
             releaseTargets(t);
+            idleOkUntil = now + 10000L;                              // v1.11.1 : attente voulue (pas d'abandon, pas de defilement sans j'aime)
+            if (proTaps >= TextRules.PRO_MAX_TAPS && now - proWaitLogAt >= 20000L) {
+                proWaitLogAt = now;
+                log("Pro : " + proTaps + " appuis sans ❤ orange : j'attends et je réessaie (je ne défile pas)");
+            }
             setStatus(proTaps == 0 ? Lang.t("J'attends que la vidéo soit prête…", "Waiting for the video to be ready…")
                     : Lang.t("Je vérifie que le ❤ est orange…", "Checking that the ❤ is orange…"));
             return 120;
@@ -1718,7 +1728,8 @@ public class AfreeBotService extends AccessibilityService {
             }
             setStatus(Lang.t("Déjà aimée : on défile", "Already liked: scrolling"));
             proReset();
-            return afterLike(true);
+            lastNewVideoAt = now;
+            return Math.min(afterLike(true), TextRules.PRO_AFTER_LIKE_MS);       // v1.11.1 : defilement presque immediat
         }
         if (act == TextRules.PRO_CONFIRMED || act == TextRules.PRO_SENT) {
             boolean confirmed = act == TextRules.PRO_CONFIRMED;
@@ -1739,8 +1750,9 @@ public class AfreeBotService extends AccessibilityService {
             log(confirmed ? "J'aime confirmé #" + sessionLikes + " (" + why + ", " + proTaps + " appui" + (proTaps > 1 ? "s" : "") + ")"
                     : "J'aime envoyé, non vérifiable sur ce téléphone #" + sessionLikes + " (" + proTaps + " appui)");
             proReset();
+            lastNewVideoAt = now;
             if (noteOutcome(true)) return 1000;
-            return afterLike(false);
+            return Math.min(afterLike(false), TextRules.PRO_AFTER_LIKE_MS);      // v1.11.1 : defilement ~0,1 s apres le j'aime
         }
         // PRO_GIVEUP : jamais de j'aime confirme dans le delai ; la video n'est PAS memorisee comme aimee
         if (proTaps > 0) {

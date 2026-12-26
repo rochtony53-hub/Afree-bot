@@ -51,8 +51,10 @@ final class TextRules {
     static final long PRO_DWELL_BLIND_MS = 1200;   // Android sans lecture du coeur : on laisse la video demarrer plus longtemps
     static final long PRO_CONFIRM_MS = 1000;       // un coeur « pas orange » ne compte qu'apres 1 s (le coloriage peut tarder)
     static final long PRO_SENT_MS = 800;           // sans aucune preuve possible : « envoye » apres 0,8 s
-    static final long PRO_MAX_MS = 14000;          // au-dela, on abandonne cette video (non comptee, non memorisee)
+    static final long PRO_MAX_MS = 14000;          // (v1.11.1 : plus utilise pour abandonner ; conserve pour les anciens tests)
     static final int PRO_MAX_TAPS = 4;
+    static final long PRO_RETRY_ROUND_MS = 20000;  // v1.11.1 : apres 4 appuis sans orange, on attend 20 s avant d'en redonner (jamais d'abandon)
+    static final long PRO_AFTER_LIKE_MS = 100;     // v1.11.1 : delai maximal entre le j'aime (confirme ou deja la) et le defilement
 
     /**
      * Decision du mode unique. ready = bouton present + actif + ecran stable ; sinceStart = ms depuis l'arrivee de la video ;
@@ -61,12 +63,12 @@ final class TextRules {
      */
     static int proDecide(boolean ready, long sinceStart, int taps, long sinceTap, int liked, int emptyReads, long dwellMs) {
         if (liked == 1) return taps > 0 ? PRO_CONFIRMED : PRO_ALREADY;
-        if (sinceStart > PRO_MAX_MS) return PRO_GIVEUP;
+        // v1.11.1 : AUCUNE limite de temps : on attend aussi longtemps qu'il faut (secondes ou minutes) ; on ne defile jamais sans j'aime
         if (taps == 0) return ready && sinceStart >= dwellMs ? PRO_TAP : PRO_WAIT;
         if (liked < 0) return sinceTap >= PRO_SENT_MS ? PRO_SENT : PRO_WAIT;          // aucune preuve possible apres l'appui
         // coeur vide apres au moins un appui : on attend 2 lectures espacees, puis on rappuie (le bouton n'etait pas pret)
         if (sinceTap < PRO_CONFIRM_MS || emptyReads < 2) return PRO_WAIT;
-        if (taps >= PRO_MAX_TAPS) return PRO_GIVEUP;
+        if (taps >= PRO_MAX_TAPS && sinceTap < PRO_RETRY_ROUND_MS) return PRO_WAIT;   // v1.11.1 : plus d'abandon : pas de rafale, une nouvelle serie d'appuis toutes les 20 s
         return ready ? PRO_TAP : PRO_WAIT;
     }
 

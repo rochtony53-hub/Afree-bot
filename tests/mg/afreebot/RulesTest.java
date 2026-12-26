@@ -578,8 +578,20 @@ public class RulesTest {
         check("P7: 1 seule lecture vide apres 1 s : on attend encore une lecture", TextRules.proDecide(true, 2500, 1, 1100, 0, 1, D) == TextRules.PRO_WAIT);
         check("P8: 2 lectures vides apres 1 s : bouton pas pret, on rappuie", TextRules.proDecide(true, 3000, 1, 1600, 0, 2, D) == TextRules.PRO_TAP);
         check("P9: 2 lectures vides mais bouton inactif : on attend", TextRules.proDecide(false, 3000, 1, 1600, 0, 2, D) == TextRules.PRO_WAIT);
-        check("P10: apres 4 appuis sans orange : abandon (video non comptee)", TextRules.proDecide(true, 9000, 4, 2000, 0, 2, D) == TextRules.PRO_GIVEUP);
-        check("P11: au-dela de 14 s : abandon, jamais de blocage", TextRules.proDecide(false, 14001, 0, 0, 0, 0, D) == TextRules.PRO_GIVEUP && TextRules.proDecide(true, 15000, 1, 500, 0, 0, D) == TextRules.PRO_GIVEUP);
+        check("P10: v1.11.1 apres 4 appuis sans orange : plus d'abandon, on attend 20 s puis une nouvelle serie",
+                TextRules.proDecide(true, 9000, 4, 2000, 0, 2, D) == TextRules.PRO_WAIT
+                && TextRules.proDecide(true, 90000, 4, 19999, 0, 2, D) == TextRules.PRO_WAIT
+                && TextRules.proDecide(true, 90000, 4, 20000, 0, 2, D) == TextRules.PRO_TAP
+                && TextRules.proDecide(false, 90000, 4, 25000, 0, 2, D) == TextRules.PRO_WAIT);
+        check("P11: v1.11.1 AUCUNE limite de temps : 14 s, 5 min, 1 h : on attend (jamais d'abandon, jamais de defilement sans j'aime)",
+                TextRules.proDecide(false, 14001, 0, 0, 0, 0, D) == TextRules.PRO_WAIT
+                && TextRules.proDecide(false, 300000, 0, 0, 0, 0, D) == TextRules.PRO_WAIT
+                && TextRules.proDecide(true, 15000, 1, 500, 0, 0, D) == TextRules.PRO_WAIT
+                && TextRules.proDecide(false, 3600000, 0, 0, -1, 0, D) == TextRules.PRO_WAIT);
+        check("P11b: v1.11.1 le bouton devient disponible apres 5 min : appui, puis confirmation orange",
+                TextRules.proDecide(true, 300000, 0, 0, 0, 0, D) == TextRules.PRO_TAP
+                && TextRules.proDecide(true, 301000, 1, 500, 1, 0, D) == TextRules.PRO_CONFIRMED);
+        check("P11c: v1.11.1 delai entre le j'aime et le defilement : 0,1 s au plus", TextRules.PRO_AFTER_LIKE_MS == 100);
         check("P12: aucune preuve possible apres l'appui : « envoye » seulement apres 0,8 s", TextRules.proDecide(true, 2000, 1, 400, -1, 0, D) == TextRules.PRO_WAIT
                 && TextRules.proDecide(true, 2000, 1, 900, -1, 0, D) == TextRules.PRO_SENT);
         check("P13: orange tardif (1,7 s) apres un rappui : confirme, pas de 3e appui", TextRules.proDecide(true, 4000, 2, 1700, 1, 0, D) == TextRules.PRO_CONFIRMED);
