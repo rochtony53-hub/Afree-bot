@@ -569,7 +569,10 @@ public class RulesTest {
         check("L6: bouton deja aime (via libelle) => ultra saute, meme sans memoire", TextRules.ultraSkipReason(true, false, true) == TextRules.SKIP_CHECKED);
         // v1.10.15 : mode unique « pro »
         final long D = TextRules.PRO_DWELL_MS;
-        check("P1: video fraiche (0,3 s) : on attend, meme si le bouton est pret", TextRules.proDecide(true, 300, 0, 0, 0, 0, D) == TextRules.PRO_WAIT);
+        check("P1: v1.11.2 coeur vide present, actif et stable : appui tout de suite, sans attendre que la video demarre", TextRules.proDecide(true, 0, 0, 0, 0, 0, D) == TextRules.PRO_TAP
+                && TextRules.proDecide(true, 100, 0, 0, 0, 0, D) == TextRules.PRO_TAP);
+        check("P1b: v1.11.2 coeur pas pret (absent / inactif / ecran qui bouge) : jamais d'appui", TextRules.proDecide(false, 0, 0, 0, 0, 0, D) == TextRules.PRO_WAIT
+                && TextRules.proDecide(false, 2000, 0, 0, 0, 0, D) == TextRules.PRO_WAIT);
         check("P2: bouton pas disponible (inactif / absent) : on attend, jamais d'appui", TextRules.proDecide(false, 5000, 0, 0, 0, 0, D) == TextRules.PRO_WAIT);
         check("P3: video prete et coeur vide : appui", TextRules.proDecide(true, 900, 0, 0, 0, 0, D) == TextRules.PRO_TAP);
         check("P4: deja orange avant tout appui : on ne touche pas", TextRules.proDecide(true, 100, 0, 0, 1, 0, D) == TextRules.PRO_ALREADY);
@@ -595,8 +598,8 @@ public class RulesTest {
         check("P12: aucune preuve possible apres l'appui : « envoye » seulement apres 0,8 s", TextRules.proDecide(true, 2000, 1, 400, -1, 0, D) == TextRules.PRO_WAIT
                 && TextRules.proDecide(true, 2000, 1, 900, -1, 0, D) == TextRules.PRO_SENT);
         check("P13: orange tardif (1,7 s) apres un rappui : confirme, pas de 3e appui", TextRules.proDecide(true, 4000, 2, 1700, 1, 0, D) == TextRules.PRO_CONFIRMED);
-        check("P14: coeur inconnu avant appui, video prete : appui (Android sans lecture)", TextRules.proDecide(true, 1300, 0, 0, -1, 0, TextRules.PRO_DWELL_BLIND_MS) == TextRules.PRO_TAP
-                && TextRules.proDecide(true, 1000, 0, 0, -1, 0, TextRules.PRO_DWELL_BLIND_MS) == TextRules.PRO_WAIT);
+        check("P14: coeur inconnu avant appui, video prete : appui (Android sans lecture)", TextRules.proDecide(true, 500, 0, 0, -1, 0, TextRules.PRO_DWELL_BLIND_MS) == TextRules.PRO_TAP
+                && TextRules.proDecide(true, 300, 0, 0, -1, 0, TextRules.PRO_DWELL_BLIND_MS) == TextRules.PRO_WAIT);
         System.out.println("Regles : " + total + " verifications, " + fails + " echec(s)");
         System.exit(fails == 0 ? 0 : 1);
     }

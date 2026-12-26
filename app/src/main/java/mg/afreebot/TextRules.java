@@ -47,8 +47,8 @@ final class TextRules {
 
     // ---- v1.10.15 : mode unique « pro » (attendre le coeur disponible, appuyer, confirmer orange, puis defiler) ----
     static final int PRO_WAIT = 0, PRO_TAP = 1, PRO_CONFIRMED = 2, PRO_ALREADY = 3, PRO_GIVEUP = 4, PRO_SENT = 5;
-    static final long PRO_DWELL_MS = 800;          // la video doit etre a l'ecran depuis au moins 0,8 s avant le 1er appui
-    static final long PRO_DWELL_BLIND_MS = 1200;   // Android sans lecture du coeur : on laisse la video demarrer plus longtemps
+    static final long PRO_DWELL_MS = 0;            // v1.11.2 : plus d'attente du demarrage de la video : des que le coeur est la, actif, stable (2 lectures identiques) et vide, on appuie (avant : 0,8 s)
+    static final long PRO_DWELL_BLIND_MS = 400;    // v1.11.2 : Android sans lecture du coeur : 0,4 s apres l'arrivee de la video (avant : 1,2 s)
     static final long PRO_CONFIRM_MS = 1000;       // un coeur « pas orange » ne compte qu'apres 1 s (le coloriage peut tarder)
     static final long PRO_SENT_MS = 800;           // sans aucune preuve possible : « envoye » apres 0,8 s
     static final long PRO_MAX_MS = 14000;          // (v1.11.1 : plus utilise pour abandonner ; conserve pour les anciens tests)
