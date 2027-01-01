@@ -4,6 +4,8 @@
     <!-- Lecture de l'heure en ligne (en-tete HTTP Date) pour la date de licence ; aucune donnee n'est envoyee -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- v1.12.0 : mise a jour en ligne (Android demande a l'utilisateur d'autoriser et de confirmer l'installation) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Android 11+ : permet de lister les applications lancables (choix d AFree) -->
     <queries>
@@ -31,6 +33,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".UpdateReceiver"
+            android:exported="false" />
 
         <service
             android:name=".AfreeBotService"

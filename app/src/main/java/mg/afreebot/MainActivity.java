@@ -204,6 +204,7 @@ public class MainActivity extends Activity {
         }
         ui.removeCallbacks(refresher);
         ui.postDelayed(refresher, 1000);
+        try { UpdateManager.check(this, false, updChanged); } catch (Throwable ignored) { }
     }
 
     @Override
@@ -422,6 +423,7 @@ public class MainActivity extends Activity {
 
         root.addView(buildLanguageCard());
         root.addView(buildThemeCard());
+        root.addView(buildUpdateCard());
         root.addView(buildModeCard());
 
         // ---- Carte : accessibilite + application ----
@@ -1097,6 +1099,104 @@ public class MainActivity extends Activity {
         prefs.setLightTheme(toLight);
         reopenSettings = true;
         recreate();
+    }
+
+
+    // ---------- Mise a jour en ligne (v1.12.0) ----------
+
+    private TextView tvUpd;
+    private Button btnUpdCheck, btnUpdInstall;
+    private AlertDialog updDialog;
+
+    private final Runnable updChanged = new Runnable() {
+        @Override public void run() {
+            try {
+                updateUpdateCard();
+                maybePromptUpdate();
+            } catch (Throwable ignored) { }
+        }
+    };
+
+    private View buildUpdateCard() {
+        LinearLayout card = card();
+        card.addView(sectionTitle(t("Mise à jour", "Update"), R.color.cyan));
+        tvUpd = text("", 13, R.color.text, false);
+        tvUpd.setPadding(0, 0, 0, dp(4));
+        card.addView(tvUpd, new LinearLayout.LayoutParams(MATCH, WRAP));
+        btnUpdInstall = primaryButton(t("Télécharger et installer", "Download and install"), R.color.violet, R.color.blue, new View.OnClickListener() {
+            @Override public void onClick(View v) { UpdateManager.downloadAndInstall(MainActivity.this, updChanged); }
+        });
+        card.addView(btnUpdInstall);
+        btnUpdCheck = outlineButton(t("Vérifier les mises à jour", "Check for updates"), R.color.cyan, new View.OnClickListener() {
+            @Override public void onClick(View v) { UpdateManager.check(MainActivity.this, true, updChanged); }
+        });
+        card.addView(btnUpdCheck);
+        updateUpdateCard();
+        return card;
+    }
+
+    private String updateText() {
+        UpdateLogic.Manifest m = UpdateManager.manifest;
+        String cur = versionName();
+        switch (UpdateManager.phase) {
+            case UpdateManager.CHECKING:
+                return t("Vérification en cours…", "Checking…");
+            case UpdateManager.UPTODATE:
+                return t("Vous avez la dernière version (", "You have the latest version (") + cur + ").";
+            case UpdateManager.AVAILABLE:
+                return m == null ? cur : t("Nouvelle version disponible : ", "New version available: ") + m.versionName
+                        + (m.notes.isEmpty() ? "" : "\n" + m.notes);
+            case UpdateManager.DOWNLOADING:
+                return t("Téléchargement… ", "Downloading… ") + UpdateManager.percent + " %";
+            case UpdateManager.INSTALLING:
+                return t("Installation : confirmez si Android vous le demande. L'application va se relancer.",
+                        "Installing: confirm if Android asks. The app will restart.");
+            case UpdateManager.ERROR:
+                switch (UpdateManager.error) {
+                    case UpdateManager.E_NET: return t("Pas de connexion ou serveur injoignable. Réessayez plus tard.", "No connection or server unreachable. Try again later.");
+                    case UpdateManager.E_BAD: return t("Mise à jour refusée : fichier non signé ou invalide.", "Update refused: unsigned or invalid file.");
+                    case UpdateManager.E_NOKEY: return t("Clé de vérification absente dans cette application.", "No verification key in this app.");
+                    case UpdateManager.E_HASH: return t("Fichier téléchargé incorrect : installation annulée.", "Downloaded file is incorrect: install cancelled.");
+                    case UpdateManager.E_PERM: return t("Autorisez « Installer des applis inconnues » pour AfreeBot, puis revenez et touchez à nouveau le bouton.",
+                            "Allow “Install unknown apps” for AfreeBot, then come back and tap the button again.");
+                    case UpdateManager.E_INSTALL: return t("Installation impossible : ", "Install failed: ") + UpdateManager.detail;
+                    default: return t("Téléchargement impossible. Réessayez.", "Download failed. Try again.");
+                }
+            default:
+                return t("Version installée : ", "Installed version: ") + cur;
+        }
+    }
+
+    private void updateUpdateCard() {
+        if (tvUpd == null) return;
+        tvUpd.setText(updateText());
+        int ph = UpdateManager.phase;
+        boolean canInstall = UpdateManager.manifest != null
+                && (ph == UpdateManager.AVAILABLE || ph == UpdateManager.INSTALLING
+                || (ph == UpdateManager.ERROR && UpdateManager.error != UpdateManager.E_NOKEY && UpdateManager.error != UpdateManager.E_BAD));
+        btnUpdInstall.setVisibility(canInstall ? View.VISIBLE : View.GONE);
+        boolean busy = ph == UpdateManager.CHECKING || ph == UpdateManager.DOWNLOADING;
+        btnUpdCheck.setEnabled(!busy);
+        btnUpdInstall.setEnabled(ph != UpdateManager.DOWNLOADING);
+    }
+
+    /** Propose la mise a jour une fois par version (le bouton reste dans les Parametres). */
+    private void maybePromptUpdate() {
+        UpdateLogic.Manifest m = UpdateManager.manifest;
+        if (m == null || UpdateManager.phase != UpdateManager.AVAILABLE) return;
+        if (isFinishing() || (updDialog != null && updDialog.isShowing())) return;
+        if (UpdateManager.dismissedCode(this) == m.versionCode) return;
+        final int code = m.versionCode;
+        updDialog = new AlertDialog.Builder(this)
+                .setTitle(t("Mise à jour disponible", "Update available"))
+                .setMessage("AfreeBot " + m.versionName + (m.notes.isEmpty() ? "" : "\n\n" + m.notes))
+                .setPositiveButton(t("Installer", "Install"), new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { UpdateManager.downloadAndInstall(MainActivity.this, updChanged); }
+                })
+                .setNegativeButton(t("Plus tard", "Later"), new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { UpdateManager.dismiss(MainActivity.this, code); }
+                })
+                .show();
     }
 
     // ---------- Mode de travail (parametres) ----------
